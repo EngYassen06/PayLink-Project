@@ -5,11 +5,11 @@ import java.util.UUID;
 
 public interface WalletService {
 
-    void holdFunds(Long userId, UUID paymentId, BigDecimal amount);
+    void holdFunds(Long userId, Long paymentId, BigDecimal amount);
 
-    void captureFunds(Long userId, UUID paymentId, BigDecimal amount);
+    void captureFunds(Long userId, Long paymentId, BigDecimal amount);
 
-    void releaseFunds(Long userId, UUID paymentId, BigDecimal amount);
+    void releaseFunds(Long userId, Long paymentId, BigDecimal amount);
 
-    void refundFunds(Long userId, UUID paymentId, BigDecimal amount);
+    void refundFunds(Long userId, Long paymentId, BigDecimal amount);
 }

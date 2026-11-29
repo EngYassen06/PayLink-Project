@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record PaymentFailedEvent(
-        UUID paymentId,
+        Long paymentId,
         Long userId,
         String billerCode,
         BigDecimal amount,
