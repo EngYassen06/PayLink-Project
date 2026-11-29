@@ -35,9 +35,6 @@
 
 SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;
 
-CREATE DATABASE IF NOT EXISTS paylink
-    DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_0900_bin;
-USE paylink;
 
 /* ---------------------------------------------------------------------
    GROUP 1 - ACCOUNTS & WALLET

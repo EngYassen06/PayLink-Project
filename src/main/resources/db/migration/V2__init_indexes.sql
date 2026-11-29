@@ -27,7 +27,6 @@
      * No INCLUDE columns: covering columns are appended as trailing key columns.
    ===================================================================== */
 
-USE paylink;
 
 /* ---------------- Accounts & Wallet ---------------- */
 

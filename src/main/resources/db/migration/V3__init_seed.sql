@@ -19,9 +19,9 @@
    ===================================================================== */
 
 SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin;
-USE paylink;
 
-START TRANSACTION;
+
+
 
 /* =====================================================================
    PART A - MANDATORY STRUCTURAL DATA
@@ -143,4 +143,4 @@ FROM (
 JOIN biller_service AS s ON s.code = v.service_code
 WHERE NOT EXISTS (SELECT 1 FROM service_input_field f WHERE f.service_id = s.service_id AND f.field_key = v.field_key);
 
-COMMIT;
+

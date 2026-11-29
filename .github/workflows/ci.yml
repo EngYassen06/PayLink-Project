@@ -51,6 +51,9 @@ jobs:
           SPRING_DATASOURCE_URL: jdbc:mysql://localhost:3306/paylink?useSSL=false&allowPublicKeyRetrieval=true
           SPRING_DATASOURCE_USERNAME: paylink_user
           SPRING_DATASOURCE_PASSWORD: paylink_pass
+                                        - name: Allow MySQL triggers for Flyway
+                                        run: |
+                                          mysql -h 127.0.0.1 -P 3306 -u root -p<root_password> -e "SET GLOBAL log_bin_trust_function_creators = 1;"
         run: ./mvnw test
 
       - name: Build Docker Image
