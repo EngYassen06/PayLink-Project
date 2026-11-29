@@ -16,6 +16,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    command: --log-bin-trust-function-creators=1
 
   app:
     build: .
