@@ -39,8 +39,12 @@ public class CallbackEventId implements Serializable {
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) return false;
+        if (this == o) {
+            return true;
+        }
+        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) {
+            return false;
+        }
         CallbackEventId entity = (CallbackEventId) o;
         return Objects.equals(this.billerId, entity.billerId) &&
                 Objects.equals(this.eventKey, entity.eventKey);

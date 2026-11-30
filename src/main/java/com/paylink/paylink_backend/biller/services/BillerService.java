@@ -8,7 +8,6 @@ import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.AllArgsConstructor;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

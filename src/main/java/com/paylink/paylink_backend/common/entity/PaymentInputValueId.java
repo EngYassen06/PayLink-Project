@@ -37,8 +37,12 @@ public class PaymentInputValueId implements Serializable {
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) return false;
+        if (this == o) {
+            return true;
+        }
+        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) {
+            return false;
+        }
         PaymentInputValueId entity = (PaymentInputValueId) o;
         return Objects.equals(this.paymentId, entity.paymentId) &&
                 Objects.equals(this.fieldId, entity.fieldId);
