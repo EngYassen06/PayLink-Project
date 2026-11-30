@@ -1,6 +1,7 @@
 package com.paylink.paylink_backend.wallet;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 public interface WalletService {
 
@@ -11,4 +12,10 @@ public interface WalletService {
     void releaseFunds(Long userId, Long paymentId, BigDecimal amount);
 
     void refundFunds(Long userId, Long paymentId, BigDecimal amount);
+
+    WalletSummaryResponse getWalletSummary(Integer userId);
+
+    WalletSummaryResponse topUp(Integer userId, TopUpRequest request);
+
+    List<LedgerEntryResponse> getLedgerHistory(Integer userId);
 }
