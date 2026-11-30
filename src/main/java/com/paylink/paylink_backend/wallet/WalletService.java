@@ -1,7 +1,6 @@
 package com.paylink.paylink_backend.wallet;
 
 import java.math.BigDecimal;
-import java.util.UUID;
 
 public interface WalletService {
 
