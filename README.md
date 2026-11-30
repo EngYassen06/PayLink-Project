@@ -161,4 +161,9 @@ The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and 
 
 ## Team
 
-Team member names: add here.
+| Name | ID |
+|---|---|
+| _Ahmed Bakr_ | _20250907_ |
+| _Ahmed Emad_ | _20250916_ |
+| _Mohamed Mahmoud_ | _20250915_ |
+| _Yassen Moahmed_ | _20240663_ |
