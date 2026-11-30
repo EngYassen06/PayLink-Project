@@ -1,8 +1,11 @@
 package com.paylink.paylink_backend.auth;
 
+import com.paylink.paylink_backend.common.entity.Role;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.entity.VerificationLevel;
 import com.paylink.paylink_backend.common.entity.Wallet;
+import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
+import com.paylink.paylink_backend.common.exception.InvalidCredentialsException;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import com.paylink.paylink_backend.common.repository.WalletRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +52,7 @@ class AuthServiceTest {
     @Test
     void shouldRegisterCustomerWithBasicLevelAndEgpWallet() {
         RegisterRequest request = new RegisterRequest(
-                "Sara Ahmed", "Sara@Paylink.eg", "01000000001", "secret123", Role.CUSTOMER
+                "Sara Ahmed", "Sara@Paylink.eg", "01000000001", "secret123"
         );
 
         when(userRepository.existsByEmail("sara@paylink.eg")).thenReturn(false);
@@ -68,6 +71,7 @@ class AuthServiceTest {
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).save(userCaptor.capture());
+        assertEquals(Role.CUSTOMER, userCaptor.getValue().getRole());
         assertEquals(VerificationLevel.BASIC, userCaptor.getValue().getVerificationLevel());
 
         ArgumentCaptor<Wallet> walletCaptor = ArgumentCaptor.forClass(Wallet.class);
@@ -79,11 +83,11 @@ class AuthServiceTest {
     @Test
     void shouldRejectDuplicateEmailOnRegister() {
         RegisterRequest request = new RegisterRequest(
-                "Sara", "sara@paylink.eg", "01000000001", "secret123", Role.CUSTOMER
+                "Sara", "sara@paylink.eg", "01000000001", "secret123"
         );
         when(userRepository.existsByEmail("sara@paylink.eg")).thenReturn(true);
 
-        assertThrows(IllegalArgumentException.class, () -> authService.register(request));
+        assertThrows(DuplicateResourceException.class, () -> authService.register(request));
     }
 
     @Test
@@ -113,7 +117,7 @@ class AuthServiceTest {
         when(userRepository.findByEmail("ali@paylink.eg")).thenReturn(Optional.of(existing));
 
         assertThrows(
-                IllegalArgumentException.class,
+                InvalidCredentialsException.class,
                 () -> authService.login(new LoginRequest("ali@paylink.eg", "wrongpass"))
         );
     }

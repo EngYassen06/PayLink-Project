@@ -1,6 +1,5 @@
 package com.paylink.paylink_backend.common.entity;
 
-import com.paylink.paylink_backend.auth.Role;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
