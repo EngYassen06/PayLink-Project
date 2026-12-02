@@ -5,8 +5,9 @@ import com.paylink.paylink_backend.biller.dtos.BillerDto;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
 import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
 import com.paylink.paylink_backend.common.entity.Biller;
+import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
-import jakarta.persistence.EntityNotFoundException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,13 +23,18 @@ public class BillerService {
     private final BillerRepository billerRepository;
 
     public Biller createBiller(CreateBillerRequest request) {
-        Biller biller = new Biller();
+        String normalizedCode = request.code().trim().toUpperCase();
 
-        var newBiller = billerDtoMapper.toEntity(request);
-        biller.setCreatedAt(Instant.now());
-        billerRepository.save(newBiller);
+        if (billerRepository.existsByCodeIgnoreCase(normalizedCode)) {
+            throw new DuplicateResourceException(
+                    "Biller with code '" + normalizedCode + "' already exists"
+            );
+        }
 
-        return newBiller;
+        Biller biller = billerDtoMapper.toEntity(request);
+        biller.setCode(normalizedCode);
+
+        return billerRepository.save(biller);
     }
 
     public List<BillerDto> getAllBillers() {
@@ -38,24 +44,19 @@ public class BillerService {
                 .toList();
     }
 
+    @Transactional
     public void deleteBiller(Integer id) {
-        try {
-            var biller = billerRepository.findById(id);
-            if (biller.isPresent()) {
-                billerRepository.delete(biller.get());
-            } else {
-                throw new RuntimeException("Biller not found with id: " + id);
-            }
-        }
-        catch (Exception e) {
-            throw new RuntimeException("Error deleting biller with id: " + id, e);
-        }
+        Biller biller = billerRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Biller not found with id: " + id));
+
+        biller.setIsActive(false);
     }
 
     @Transactional
     public Biller updateBillerStatus(Integer id, Boolean isActive) {
         Biller biller = billerRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Biller not found with id: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Biller not found with id: " + id));
 
         biller.setIsActive(isActive);
         return billerRepository.save(biller);
@@ -63,7 +64,35 @@ public class BillerService {
 
     public BillerDto getBiller(Integer id) {
         Biller biller = billerRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Biller not found with id: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Biller not found with id: " + id));
         return billerDtoMapper.toDto(biller);
     }
+
+    @Transactional
+    public BillerDto updateBiller(Integer id, CreateBillerRequest request) {
+        Biller biller = billerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Biller not found with id: " + id));
+
+        String normalizedCode = request.code().trim().toUpperCase();
+        if (billerRepository.existsByCodeIgnoreCaseAndIdNot(normalizedCode, id)) {
+            throw new DuplicateResourceException("Biller with code '" + normalizedCode + "' already exists");
+        }
+
+        biller.setName(request.name().trim());
+        biller.setCode(normalizedCode);
+        biller.setIntegrationType(request.integrationType());
+        biller.setTimeoutSeconds(request.timeoutSeconds());
+        biller.setCallbackWaitSeconds(request.callbackWaitSeconds());
+
+        Biller updatedBiller = billerRepository.save(biller);
+        return billerDtoMapper.toDto(updatedBiller);
+    }
+
+    public List<BillerDto> getActiveBillers() {
+        return billerRepository.findByIsActiveTrue()
+                .stream()
+                .map(billerDtoMapper::toDto)
+                .toList();
+    }
+
 }

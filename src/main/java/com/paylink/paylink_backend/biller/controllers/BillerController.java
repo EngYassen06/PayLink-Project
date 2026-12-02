@@ -17,7 +17,7 @@ import java.util.List;
 
 
 @RestController
-@RequestMapping("api/biller")
+@RequestMapping("api/")
 public class BillerController {
     private final BillerService billerService;
     private final BillerDtoMapper billerDtoMapper;
@@ -27,14 +27,23 @@ public class BillerController {
         this.billerDtoMapper = billerDtoMapper;
     }
 
-    @GetMapping
+    @GetMapping("admin/billers")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<List<BillerDto>> getAllBillers() {
         List<BillerDto> response = billerService.getAllBillers();
 
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("billers")
+    public ResponseEntity<List<BillerDto>> getActiveBillers() {
+        List<BillerDto> response = billerService.getActiveBillers();
+
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("admin/billers/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<BillerDto> getBillerById(@PathVariable Integer id) {
         BillerDto billerDto;
 
@@ -47,7 +56,7 @@ public class BillerController {
         return ResponseEntity.ok(billerDto);
     }
 
-    @PostMapping
+    @PostMapping("admin/billers")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<BillerDto> createNewBiller(
             @Valid @RequestBody CreateBillerRequest request
@@ -57,23 +66,30 @@ public class BillerController {
         return ResponseEntity.status(HttpStatus.CREATED).body(billerDto);
     }
 
-    @PutMapping("/{id}")
+    @PutMapping("admin/billers/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<BillerDto> updateBiller(
-            @PathVariable Long id,
+            @PathVariable Integer id,
             @Valid @RequestBody CreateBillerRequest request
     ) {
-        return ResponseEntity.ok().build();
+        return ResponseEntity.ok(billerService.updateBiller(id, request));
     }
 
 
-    @PatchMapping("/{id}/status")
+    @PatchMapping("admin/billers/{id}/status")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<BillerDto> updateBillerStatus(
             @PathVariable Integer id,
             @Valid @RequestBody UpdateBillerStatusRequest request
     ) {
-        Biller updatedBiller = billerService.updateBillerStatus(id, request.getIsActive());
+        Biller updatedBiller = billerService.updateBillerStatus(id, request.isActive());
         return ResponseEntity.ok(billerDtoMapper.toDto(updatedBiller));
+    }
+
+    @DeleteMapping("admin/billers/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> deleteBiller(@PathVariable Integer id) {
+        billerService.deleteBiller(id);
+        return ResponseEntity.noContent().build();
     }
 }

@@ -1,15 +1,15 @@
 package com.paylink.paylink_backend.biller.dtos;
 
+import java.time.Instant;
 
-import lombok.Data;
-
-@Data
-public class BillerDto {
-    private Integer id;
-    private String code;
-    private String name;
-    private Boolean isActive;
-    private String integrationType;
-    private Integer timeoutSeconds;
-    private Integer callbackWaitSeconds;
+public record BillerDto(
+        Integer id,
+        String code,
+        String name,
+        String integrationType,
+        Boolean isActive,
+        Integer timeoutSeconds,
+        Integer callbackWaitSeconds,
+        Instant createdAt
+) {
 }
