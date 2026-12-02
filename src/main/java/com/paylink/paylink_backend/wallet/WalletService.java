@@ -17,5 +17,7 @@ public interface WalletService {
 
     WalletSummaryResponse topUp(Integer userId, TopUpRequest request);
 
+    WalletSummaryResponse topUp(Integer userId, boolean isAgent, TopUpRequest request);
+
     List<LedgerEntryResponse> getLedgerHistory(Integer userId);
 }

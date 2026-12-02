@@ -40,7 +40,8 @@ public class WalletController {
             Authentication authentication,
             @Valid @RequestBody TopUpRequest request) {
         Integer userId = resolveCurrentUserId(authentication);
-        return ResponseEntity.ok(walletService.topUp(userId, request));
+        boolean isAgent = hasAgentRole(authentication);
+        return ResponseEntity.ok(walletService.topUp(userId, isAgent, request));
     }
 
     @GetMapping("/me/ledger")
@@ -56,5 +57,10 @@ public class WalletController {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
         return user.getUserId();
+    }
+
+    private boolean hasAgentRole(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+                .anyMatch(auth -> "ROLE_AGENT".equals(auth.getAuthority()));
     }
 }
