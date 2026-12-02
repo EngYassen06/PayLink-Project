@@ -11,10 +11,12 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.LedgerEntryRepository;
 import com.paylink.paylink_backend.common.repository.TopUpRepository;
 import com.paylink.paylink_backend.common.repository.WalletRepository;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 
@@ -72,9 +74,11 @@ public class WalletServiceImpl implements WalletService {
             return;
         }
 
-        BigDecimal held = ledgerEntryRepository.calculateHeldBalance(wallet.getWalletId());
-        if (held.compareTo(amount) < 0) {
-            throw new InsufficientFundsException("Insufficient held balance to capture funds");
+        BigDecimal paymentHeld = ledgerEntryRepository.calculatePaymentHeldBalance(
+                wallet.getWalletId(), paymentId
+        );
+        if (paymentHeld.compareTo(amount) != 0) {
+            throw new InsufficientFundsException("No matching held funds found for payment");
         }
 
         LedgerEntry entry = new LedgerEntry();
@@ -99,9 +103,11 @@ public class WalletServiceImpl implements WalletService {
             return;
         }
 
-        BigDecimal held = ledgerEntryRepository.calculateHeldBalance(wallet.getWalletId());
-        if (held.compareTo(amount) < 0) {
-            throw new InsufficientFundsException("Insufficient held balance to release funds");
+        BigDecimal paymentHeld = ledgerEntryRepository.calculatePaymentHeldBalance(
+                wallet.getWalletId(), paymentId
+        );
+        if (paymentHeld.compareTo(amount) != 0) {
+            throw new InsufficientFundsException("No matching held funds found for payment");
         }
 
         LedgerEntry entry = new LedgerEntry();
@@ -143,8 +149,14 @@ public class WalletServiceImpl implements WalletService {
     @Override
     @Transactional
     public WalletSummaryResponse topUp(Integer userId, TopUpRequest request) {
-        validatePositiveAmount(request.amount());
-        validateTopUpMethod(request);
+        return topUp(userId, false, request);
+    }
+
+    @Override
+    @Transactional
+    public WalletSummaryResponse topUp(Integer userId, boolean isAgent, TopUpRequest request) {
+        BigDecimal normalizedAmount = normalizeTopUpAmount(request.amount());
+        validateTopUpAuthorizationAndMethod(userId, isAgent, request);
 
         Wallet wallet = lockUserWallet(userId);
 
@@ -152,7 +164,7 @@ public class WalletServiceImpl implements WalletService {
         topUp.setWalletId(wallet.getWalletId());
         topUp.setAgentId(request.agentId());
         topUp.setMethod(request.method());
-        topUp.setAmount(request.amount());
+        topUp.setAmount(normalizedAmount);
         topUp.setStatus(TopUpStatus.COMPLETED);
         if (request.method() == TopUpMethod.SIMULATED_CARD) {
             topUp.setGatewayReference("SIM-" + UUID.randomUUID());
@@ -164,7 +176,7 @@ public class WalletServiceImpl implements WalletService {
         entry.setWalletId(wallet.getWalletId());
         entry.setTopUpId(savedTopUp.getTopUpId());
         entry.setEntryType(LedgerEntryType.TOPUP);
-        entry.setAvailableDelta(request.amount());
+        entry.setAvailableDelta(normalizedAmount);
         entry.setHeldDelta(BigDecimal.ZERO);
         entry.setPostingKey("TOPUP:" + savedTopUp.getTopUpId());
 
@@ -214,9 +226,32 @@ public class WalletServiceImpl implements WalletService {
         }
     }
 
-    private void validateTopUpMethod(TopUpRequest request) {
-        if (request.method() == TopUpMethod.AGENT_CASH && request.agentId() == null) {
-            throw new IllegalArgumentException("agentId is required for AGENT_CASH top-up");
+    private BigDecimal normalizeTopUpAmount(BigDecimal amount) {
+        validatePositiveAmount(amount);
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException(
+                    "Top-up amount cannot have more than 2 decimal places"
+            );
+        }
+        return amount.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private void validateTopUpAuthorizationAndMethod(
+            Integer userId,
+            boolean isAgent,
+            TopUpRequest request) {
+        if (request.method() == TopUpMethod.AGENT_CASH) {
+            if (!isAgent) {
+                throw new AccessDeniedException("Only agents can perform AGENT_CASH top-ups");
+            }
+            if (request.agentId() == null) {
+                throw new IllegalArgumentException("agentId is required for AGENT_CASH top-up");
+            }
+            if (!userId.equals(request.agentId())) {
+                throw new AccessDeniedException(
+                        "agentId must match the authenticated agent's user ID"
+                );
+            }
         }
         if (request.method() == TopUpMethod.SIMULATED_CARD && request.agentId() != null) {
             throw new IllegalArgumentException("agentId must be null for SIMULATED_CARD top-up");
