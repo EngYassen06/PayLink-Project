@@ -6,13 +6,18 @@ import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
 import com.paylink.paylink_backend.biller.dtos.UpdateBillerStatusRequest;
 import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
 import com.paylink.paylink_backend.biller.services.BillerService;
-import com.paylink.paylink_backend.common.entity.Biller;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.*;
-
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 
@@ -45,15 +50,7 @@ public class BillerController {
     @GetMapping("admin/billers/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<BillerDto> getBillerById(@PathVariable Integer id) {
-        BillerDto billerDto;
-
-        try {
-            billerDto = billerService.getBiller(id);
-        }
-        catch (Exception e) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(billerDto);
+        return ResponseEntity.ok(billerService.getBiller(id));
     }
 
     @PostMapping("admin/billers")
@@ -61,9 +58,9 @@ public class BillerController {
     public ResponseEntity<BillerDto> createNewBiller(
             @Valid @RequestBody CreateBillerRequest request
     ) {
-        Biller biller = billerService.createBiller(request);
-        BillerDto billerDto = billerDtoMapper.toDto(biller);
-        return ResponseEntity.status(HttpStatus.CREATED).body(billerDto);
+        BillerDto biller = billerService.createBiller(request);
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(biller);
     }
 
     @PutMapping("admin/billers/{id}")
@@ -82,14 +79,8 @@ public class BillerController {
             @PathVariable Integer id,
             @Valid @RequestBody UpdateBillerStatusRequest request
     ) {
-        Biller updatedBiller = billerService.updateBillerStatus(id, request.isActive());
-        return ResponseEntity.ok(billerDtoMapper.toDto(updatedBiller));
+        BillerDto updatedBiller = billerService.updateBillerStatus(id, request.isActive());
+        return ResponseEntity.ok(updatedBiller);
     }
 
-    @DeleteMapping("admin/billers/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Void> deleteBiller(@PathVariable Integer id) {
-        billerService.deleteBiller(id);
-        return ResponseEntity.noContent().build();
-    }
 }

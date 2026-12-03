@@ -18,10 +18,10 @@ import java.util.List;
 @AllArgsConstructor
 public class BillerService {
 
-    private BillerDtoMapper billerDtoMapper;
+    private final BillerDtoMapper billerDtoMapper;
     private final BillerRepository billerRepository;
 
-    public Biller createBiller(CreateBillerRequest request) {
+    public BillerDto createBiller(CreateBillerRequest request) {
         String normalizedCode = request.code().trim().toUpperCase();
 
         if (billerRepository.existsByCodeIgnoreCase(normalizedCode)) {
@@ -33,7 +33,9 @@ public class BillerService {
         Biller biller = billerDtoMapper.toEntity(request);
         biller.setCode(normalizedCode);
 
-        return billerRepository.save(biller);
+        Biller savedBiller = billerRepository.save(biller);
+
+        return billerDtoMapper.toDto(savedBiller);
     }
 
     public List<BillerDto> getAllBillers() {
@@ -44,21 +46,17 @@ public class BillerService {
     }
 
     @Transactional
-    public void deleteBiller(Integer id) {
+    public BillerDto updateBillerStatus(Integer id, Boolean isActive) {
         Biller biller = billerRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Biller not found with id: " + id));
-
-        biller.setIsActive(false);
-    }
-
-    @Transactional
-    public Biller updateBillerStatus(Integer id, Boolean isActive) {
-        Biller biller = billerRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Biller not found with id: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Biller not found with id: " + id
+                ));
 
         biller.setIsActive(isActive);
-        return billerRepository.save(biller);
+
+        Biller updatedBiller = billerRepository.save(biller);
+
+        return billerDtoMapper.toDto(updatedBiller);
     }
 
     public BillerDto getBiller(Integer id) {

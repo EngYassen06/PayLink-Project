@@ -1,4 +1,3 @@
-
 package com.paylink.paylink_backend.biller.service;
 
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
@@ -14,16 +13,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class BillerServiceTest {
@@ -73,6 +78,7 @@ class BillerServiceTest {
         CreateBillerRequest request = createRequest(" test_code ");
 
         Biller mappedBiller = createBiller(null, "test_code", false);
+        BillerDto expectedResponse = org.mockito.Mockito.mock(BillerDto.class);
 
         when(billerRepository.existsByCodeIgnoreCase("TEST_CODE"))
                 .thenReturn(false);
@@ -83,14 +89,18 @@ class BillerServiceTest {
         when(billerRepository.save(any(Biller.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        Biller response = billerService.createBiller(request);
+        when(billerDtoMapper.toDto(mappedBiller))
+                .thenReturn(expectedResponse);
+
+        BillerDto response = billerService.createBiller(request);
 
         assertNotNull(response);
-        assertEquals("TEST_CODE", response.getCode());
+        assertEquals(expectedResponse, response);
 
         verify(billerRepository).existsByCodeIgnoreCase("TEST_CODE");
         verify(billerDtoMapper).toEntity(request);
         verify(billerRepository).save(mappedBiller);
+        verify(billerDtoMapper).toDto(mappedBiller);
     }
 
     @Test
@@ -127,41 +137,12 @@ class BillerServiceTest {
         verify(billerDtoMapper).toDto(second);
     }
 
-    // DELETE BILLER (SOFT DELETE)
-
-    @Test
-    void shouldDeactivateBillerInsteadOfDeletingIt() {
-        Biller biller = createBiller(1, "TEST", true);
-
-        when(billerRepository.findById(1))
-                .thenReturn(Optional.of(biller));
-
-        billerService.deleteBiller(1);
-
-        assertFalse(biller.getIsActive());
-
-        verify(billerRepository).findById(1);
-        verify(billerRepository, never()).delete(any(Biller.class));
-    }
-
-    @Test
-    void shouldThrowExceptionWhenDeletingNonExistingBiller() {
-        when(billerRepository.findById(999))
-                .thenReturn(Optional.empty());
-
-        assertThrows(
-                ResourceNotFoundException.class,
-                () -> billerService.deleteBiller(999)
-        );
-
-        verify(billerRepository, never()).delete(any(Biller.class));
-    }
-
     // UPDATE BILLER STATUS
 
     @Test
     void shouldUpdateBillerStatus() {
         Biller biller = createBiller(1, "TEST", true);
+        BillerDto expectedResponse = org.mockito.Mockito.mock(BillerDto.class);
 
         when(billerRepository.findById(1))
                 .thenReturn(Optional.of(biller));
@@ -169,12 +150,18 @@ class BillerServiceTest {
         when(billerRepository.save(biller))
                 .thenReturn(biller);
 
-        Biller response = billerService.updateBillerStatus(1, false);
+        when(billerDtoMapper.toDto(biller))
+                .thenReturn(expectedResponse);
+
+        BillerDto response = billerService.updateBillerStatus(1, false);
 
         assertNotNull(response);
-        assertFalse(response.getIsActive());
+        assertEquals(expectedResponse, response);
+        assertFalse(biller.getIsActive());
 
+        verify(billerRepository).findById(1);
         verify(billerRepository).save(biller);
+        verify(billerDtoMapper).toDto(biller);
     }
 
     // GET BILLER BY ID
@@ -182,11 +169,18 @@ class BillerServiceTest {
     @Test
     void shouldReturnBillerById() {
         Biller biller = createBiller(1, "TEST", true);
+        BillerDto expectedResponse = org.mockito.Mockito.mock(BillerDto.class);
 
         when(billerRepository.findById(1))
                 .thenReturn(Optional.of(biller));
 
-        billerService.getBiller(1);
+        when(billerDtoMapper.toDto(biller))
+                .thenReturn(expectedResponse);
+
+        BillerDto response = billerService.getBiller(1);
+
+        assertNotNull(response);
+        assertEquals(expectedResponse, response);
 
         verify(billerRepository).findById(1);
         verify(billerDtoMapper).toDto(biller);
