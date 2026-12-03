@@ -5,11 +5,13 @@ import java.util.List;
 
 public interface WalletService {
 
-    void holdFunds(Long userId, Long paymentId, BigDecimal amount);
+    void holdFunds(Long userId, BigDecimal amount, String paymentRef);
 
-    void captureFunds(Long userId, Long paymentId, BigDecimal amount);
+    void captureHold(String paymentRef);
 
-    void releaseFunds(Long userId, Long paymentId, BigDecimal amount);
+    void releaseHold(String paymentRef);
+
+    void creditCommission(Long agentId, BigDecimal amount, String paymentRef);
 
     void refundFunds(Long userId, Long paymentId, BigDecimal amount);
 
@@ -17,7 +19,8 @@ public interface WalletService {
 
     WalletSummaryResponse topUp(Integer userId, TopUpRequest request);
 
-    WalletSummaryResponse topUp(Integer userId, boolean isAgent, TopUpRequest request);
+    WalletSummaryResponse agentCashTopUp(
+            Integer agentUserId, Integer customerUserId, BigDecimal amount);
 
     List<LedgerEntryResponse> getLedgerHistory(Integer userId);
 }
