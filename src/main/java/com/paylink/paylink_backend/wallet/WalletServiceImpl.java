@@ -46,7 +46,7 @@ public class WalletServiceImpl implements WalletService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = InsufficientFundsException.class)
     public void holdFunds(Long userId, BigDecimal amount, String paymentRef) {
         if (userId == null) {
             throw new IllegalArgumentException("userId is required");
