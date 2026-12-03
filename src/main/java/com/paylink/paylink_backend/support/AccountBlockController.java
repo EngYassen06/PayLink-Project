@@ -1,11 +1,12 @@
 package com.paylink.paylink_backend.support;
-
+import jakarta.validation.Valid;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+
 
 import java.util.Map;
 
@@ -28,7 +29,7 @@ public class AccountBlockController {
     @PreAuthorize("hasAnyRole('SUPPORT', 'ADMIN')")
     public ResponseEntity<Map<String, String>> blockUser(
             @PathVariable Integer id,
-            @RequestBody BlockUserRequest request,
+            @Valid @RequestBody BlockUserRequest request,
             Authentication authentication) {
 
         User actor = userRepository.findByEmail(authentication.getName())

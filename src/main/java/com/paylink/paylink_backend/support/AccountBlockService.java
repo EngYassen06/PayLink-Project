@@ -98,6 +98,10 @@ public class AccountBlockService {
             throw new IllegalArgumentException("Actor not found");
         }
 
+        if (userId.equals(actorId)) {
+            throw new IllegalArgumentException("Cannot block your own account");
+        }
+
         Instant now = Instant.now();
 
         // Find an active block only.
