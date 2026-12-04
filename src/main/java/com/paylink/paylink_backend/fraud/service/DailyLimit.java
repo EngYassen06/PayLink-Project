@@ -6,13 +6,12 @@ import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
+import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-
-import org.springframework.stereotype.Service;
 
 @Service
 public class DailyLimit extends FraudCheckHandler {

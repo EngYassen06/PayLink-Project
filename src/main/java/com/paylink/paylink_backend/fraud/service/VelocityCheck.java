@@ -1,7 +1,6 @@
 package com.paylink.paylink_backend.fraud.service;
 
 
-import com.paylink.paylink_backend.common.entity.AccountBlock;
 import com.paylink.paylink_backend.common.entity.SystemConfig;
 import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.common.repository.AccountBlockRepository;
