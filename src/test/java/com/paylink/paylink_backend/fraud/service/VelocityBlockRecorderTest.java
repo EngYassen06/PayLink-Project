@@ -9,8 +9,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.verify;
@@ -37,7 +37,7 @@ class VelocityBlockRecorderTest {
         assertNull(saved.getBlockedBy());
         assertNull(saved.getUnblockedAt());
 
-        LocalDateTime expectedMin = LocalDateTime.now(ZoneOffset.UTC).plusMinutes(9);
+        Instant expectedMin = Instant.now().plus(9, ChronoUnit.MINUTES);
         assertNotNull(saved.getBlockedUntil());
         assertTrue(saved.getBlockedUntil().isAfter(expectedMin));
     }

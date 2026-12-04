@@ -9,7 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,7 +28,7 @@ class ActiveBlockTest {
 
     @Test
     void handle_whenNoActiveBlock_passesCheck() {
-        when(accountBlockRepository.hasActiveBlock(eq(1), any(LocalDateTime.class)))
+        when(accountBlockRepository.hasActiveBlock(eq(1), any(Instant.class)))
                 .thenReturn(false);
 
         assertTrue(activeBlock.handle(1, new BigDecimal("100.00")));
@@ -36,7 +36,7 @@ class ActiveBlockTest {
 
     @Test
     void handle_whenActiveBlockExists_throwsFraudCheckException() {
-        when(accountBlockRepository.hasActiveBlock(eq(1), any(LocalDateTime.class)))
+        when(accountBlockRepository.hasActiveBlock(eq(1), any(Instant.class)))
                 .thenReturn(true);
 
         assertThrows(FraudCheckException.class,

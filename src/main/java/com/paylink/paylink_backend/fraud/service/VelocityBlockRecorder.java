@@ -6,8 +6,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 @Service
 public class VelocityBlockRecorder {
@@ -23,7 +23,7 @@ public class VelocityBlockRecorder {
         block.setUserId(userId);
         block.setBlockType("VELOCITY");
         block.setReason("Exceeded max payments in velocity window");
-        block.setBlockedUntil(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(blockMinutes));
+        block.setBlockedUntil(Instant.now().plus(blockMinutes, ChronoUnit.MINUTES));
 
         accountBlockRepository.save(block);
     }
