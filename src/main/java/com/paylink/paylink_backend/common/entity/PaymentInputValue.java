@@ -17,12 +17,14 @@ public class PaymentInputValue {
     @EmbeddedId
     private PaymentInputValueId id;
 
-    @MapsId("id")
+    @MapsId("paymentId")
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "payment_id", nullable = false)
     private Payment payment;
 
-    @MapsId("id")
+    @MapsId("fieldId")
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "field_id", nullable = false)
     private ServiceInputField serviceInputField;
 
     @Size(max = 255)

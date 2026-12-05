@@ -29,8 +29,8 @@ public class Payment {
     @JoinColumn(name = "agent_id")
     private User agent;
 
-    @NotNull
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "wallet_id", nullable = false)
     private Wallet wallet;
 
     @NotNull

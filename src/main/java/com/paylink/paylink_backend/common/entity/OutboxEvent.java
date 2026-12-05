@@ -38,8 +38,7 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
-    @Lob
-    @Column(name = "payload")
+    @Column(name = "payload", nullable = false, columnDefinition = "MEDIUMTEXT")
     private String payload;
 
     @NotNull

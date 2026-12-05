@@ -23,7 +23,7 @@ public class PaymentController {
                                                          @Valid @RequestBody PaymentRequest request,
                                                          Authentication authentication
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+        return ResponseEntity.status(HttpStatus.CREATED).body(paymentService.createPayment(idempotencyKey, request, authentication.getName()));
     }
 
     @GetMapping("/{paymentReference}")
