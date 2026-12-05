@@ -2,6 +2,7 @@ package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
+import com.paylink.paylink_backend.fraud.service.FraudService;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
@@ -13,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.web.bind.annotation.PathVariable;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -24,6 +26,7 @@ public class PaymentService {
     private final PaymentInputValueRepository paymentInputValueRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
+    private final FraudService fraudService;
 
     public PaymentResponse getPayment(String paymentReference, String email) {
         Payment payment = paymentRepository
@@ -45,6 +48,9 @@ public class PaymentService {
         if (existingPayment.isPresent()) {
             return PaymentResponse.from(existingPayment.get());
         }
+        Integer userId = existingPayment.get().getCustomer().getUserId();
+        BigDecimal amount = existingPayment.get().getBillAmount();
+        fraudService.validatePayment(userId, amount);
 
     }
 }
