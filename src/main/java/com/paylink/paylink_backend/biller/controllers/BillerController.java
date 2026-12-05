@@ -2,8 +2,12 @@ package com.paylink.paylink_backend.biller.controllers;
 
 
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
+import com.paylink.paylink_backend.biller.dtos.BillerServiceDto;
+import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
+import com.paylink.paylink_backend.biller.dtos.CreateBillerServiceRequest;
 import com.paylink.paylink_backend.biller.dtos.UpdateBillerStatusRequest;
+import com.paylink.paylink_backend.biller.dtos.UpdateServiceStatusRequest;
 import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
 import com.paylink.paylink_backend.biller.services.BillerService;
 import jakarta.validation.Valid;
@@ -81,6 +85,36 @@ public class BillerController {
     ) {
         BillerDto updatedBiller = billerService.updateBillerStatus(id, request.isActive());
         return ResponseEntity.ok(updatedBiller);
+    }
+
+    @GetMapping("/billers/{id}/services")
+    public ResponseEntity<BillerServiceDto> getServicesByBillerId(
+            @PathVariable Integer id
+    ) {
+        BillerServiceDto response = billerService.getServicesByBillerId(id);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("admin/billers/{billerId}/services")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<BillerServiceResponse> createBillerService(
+            @PathVariable Integer billerId,
+            @Valid @RequestBody CreateBillerServiceRequest request
+    ) {
+        BillerServiceResponse response = billerService.createBillerService(billerId, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PatchMapping("admin/billers/{billerId}/services/{serviceId}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<BillerServiceResponse> updateBillerServiceStatus(
+            @PathVariable Integer billerId,
+            @PathVariable Integer serviceId,
+            @Valid @RequestBody UpdateServiceStatusRequest request
+    ) {
+        BillerServiceResponse response =
+                billerService.updateBillerServiceStatus(billerId, serviceId, request);
+        return ResponseEntity.ok(response);
     }
 
 }

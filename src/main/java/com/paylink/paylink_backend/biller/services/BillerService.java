@@ -2,12 +2,20 @@ package com.paylink.paylink_backend.biller.services;
 
 
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
+import com.paylink.paylink_backend.biller.dtos.BillerServiceDto;
+import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
+import com.paylink.paylink_backend.biller.dtos.CreateBillerServiceRequest;
+import com.paylink.paylink_backend.biller.dtos.UpdateServiceStatusRequest;
 import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
+import com.paylink.paylink_backend.biller.mappers.BillerServiceMapper;
 import com.paylink.paylink_backend.common.entity.Biller;
+import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
+import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
+import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +28,73 @@ public class BillerService {
 
     private final BillerDtoMapper billerDtoMapper;
     private final BillerRepository billerRepository;
+    private final BillerServiceMapper billerServiceMapper;
+    private final BillerServiceRepository billerServiceRepository;
+    private final FeeRuleRepository feeRuleRepository;
+
+    @Transactional
+    public BillerServiceResponse createBillerService(
+            Integer billerId,
+            CreateBillerServiceRequest request
+    ) {
+        Biller biller = billerRepository.findById(billerId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Biller not found with id: " + billerId
+                ));
+
+        String normalizedCode = request.code().trim().toUpperCase();
+        if (billerServiceRepository.existsByBiller_IdAndCodeIgnoreCase(billerId, normalizedCode)) {
+            throw new DuplicateResourceException(
+                    "Service with code '" + normalizedCode + "' already exists for biller " + billerId
+            );
+        }
+
+        if (request.minAmount().compareTo(request.maxAmount()) > 0) {
+            throw new IllegalArgumentException("Minimum amount must not exceed maximum amount");
+        }
+
+        FeeRule feeRule = feeRuleRepository.findById(request.feeRuleId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Fee rule not found with id: " + request.feeRuleId()
+                ));
+
+        com.paylink.paylink_backend.common.entity.BillerService service =
+                new com.paylink.paylink_backend.common.entity.BillerService();
+        service.setBiller(biller);
+        service.setFeeRule(feeRule);
+        service.setCode(normalizedCode);
+        service.setName(request.name().trim());
+        service.setCategory(request.category().trim());
+        service.setMinAmount(request.minAmount());
+        service.setMaxAmount(request.maxAmount());
+        service.setIsActive(false);
+
+        com.paylink.paylink_backend.common.entity.BillerService savedService =
+                billerServiceRepository.save(service);
+        return toServiceResponse(savedService);
+    }
+
+    @Transactional
+    public BillerServiceResponse updateBillerServiceStatus(
+            Integer billerId,
+            Integer serviceId,
+            UpdateServiceStatusRequest request
+    ) {
+        com.paylink.paylink_backend.common.entity.BillerService service =
+                billerServiceRepository.findById(serviceId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Service not found with id: " + serviceId
+                        ));
+
+        if (!service.getBiller().getId().equals(billerId)) {
+            throw new ResourceNotFoundException(
+                    "Service not found with id: " + serviceId + " for biller: " + billerId
+            );
+        }
+
+        service.setIsActive(request.isActive());
+        return toServiceResponse(billerServiceRepository.save(service));
+    }
 
     public BillerDto createBiller(CreateBillerRequest request) {
         String normalizedCode = request.code().trim().toUpperCase();
@@ -92,4 +167,31 @@ public class BillerService {
                 .toList();
     }
 
+    public BillerServiceDto getServicesByBillerId(Integer billerId) {
+
+        Biller biller = billerRepository.findById(billerId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Biller not found with id: " + billerId
+                        ));
+
+        List<com.paylink.paylink_backend.common.entity.BillerService> services =
+                billerServiceRepository.findByBillerId(billerId);
+
+        return billerServiceMapper.toResponse(biller, services);
+    }
+
+    private BillerServiceResponse toServiceResponse(
+            com.paylink.paylink_backend.common.entity.BillerService service
+    ) {
+        return new BillerServiceResponse(
+                service.getId(),
+                service.getCode(),
+                service.getName(),
+                service.getCategory(),
+                service.getMinAmount(),
+                service.getMaxAmount(),
+                service.getIsActive()
+        );
+    }
 }
