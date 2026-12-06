@@ -25,5 +25,6 @@ public interface BillerServiceMapper {
 
     ServiceDto toServiceDto(BillerService service);
 
+    @Mapping(source = "isRequired", target = "required")
     ServiceInputFieldDto toInputFieldDto(ServiceInputField field);
 }
