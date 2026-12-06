@@ -13,6 +13,7 @@ import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
+import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import lombok.AllArgsConstructor;
