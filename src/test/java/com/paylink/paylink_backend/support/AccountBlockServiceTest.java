@@ -1,0 +1,204 @@
+package com.paylink.paylink_backend.support;
+
+import com.paylink.paylink_backend.audit.AuditService;
+import com.paylink.paylink_backend.common.entity.AccountBlock;
+import com.paylink.paylink_backend.common.repository.AccountBlockRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Instant;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AccountBlockServiceTest {
+
+    @Mock
+    private AccountBlockRepository accountBlockRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private AuditService auditService;
+
+    @InjectMocks
+    private AccountBlockService accountBlockService;
+
+    // Test 1: Successfully block a user.
+    @Test
+    void blockUserSuccessfully() {
+
+        Integer userId = 10;
+        Integer actorId = 20;
+        String reason = "Suspicious activity";
+
+        when(userRepository.existsById(userId)).thenReturn(true);
+        when(userRepository.existsById(actorId)).thenReturn(true);
+
+        when(accountBlockRepository.findFirstActiveBlockByUserId(
+                eq(userId), any(Instant.class)
+        )).thenReturn(Optional.empty());
+
+        accountBlockService.blockUser(userId, actorId, reason, null);
+
+        ArgumentCaptor<AccountBlock> captor =
+                ArgumentCaptor.forClass(AccountBlock.class);
+
+        verify(accountBlockRepository).save(captor.capture());
+
+        AccountBlock savedBlock = captor.getValue();
+
+        assertEquals(userId, savedBlock.getUserId());
+        assertEquals(actorId, savedBlock.getBlockedBy());
+        assertEquals("MANUAL", savedBlock.getBlockType());
+        assertEquals(reason, savedBlock.getReason());
+        assertNull(savedBlock.getBlockedUntil());
+
+        verify(auditService).log(
+                20L, "BLOCK_ACCOUNT", "USER", "10", reason
+        );
+    }
+
+    // Test 2: Reject blocking an already-blocked user.
+    @Test
+    void blockAlreadyBlockedUser() {
+
+        when(userRepository.existsById(anyInt())).thenReturn(true);
+
+        when(accountBlockRepository.findFirstActiveBlockByUserId(
+                eq(10), any(Instant.class)
+        )).thenReturn(Optional.of(new AccountBlock()));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> accountBlockService.blockUser(
+                        10, 20, "Suspicious activity", null
+                )
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+        verify(auditService, never()).log(
+                any(), anyString(), anyString(), anyString(), anyString()
+        );
+    }
+
+    // Test 3: Reject an expiration date in the past.
+    @Test
+    void rejectPastExpirationDate() {
+
+        when(userRepository.existsById(anyInt())).thenReturn(true);
+
+        Instant pastDate = Instant.now().minusSeconds(3600);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> accountBlockService.blockUser(
+                        10, 20, "Suspicious activity", pastDate
+                )
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+
+    // Test 4: Reject blocking a nonexistent user.
+    @Test
+    void blockNonexistentUser() {
+
+        when(userRepository.existsById(10)).thenReturn(false);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> accountBlockService.blockUser(
+                        10, 20, "Suspicious activity", null
+                )
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+
+    // Test 5: Reject an empty reason.
+    @Test
+    void rejectEmptyReason() {
+
+        when(userRepository.existsById(anyInt())).thenReturn(true);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> accountBlockService.blockUser(10, 20, " ", null)
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+
+    // Test 6: Successfully unblock a user.
+    @Test
+    void unblockUserSuccessfully() {
+
+        Integer userId = 10;
+        Integer actorId = 20;
+
+        AccountBlock block = new AccountBlock();
+
+        when(userRepository.existsById(userId)).thenReturn(true);
+        when(userRepository.existsById(actorId)).thenReturn(true);
+
+        when(accountBlockRepository.findFirstActiveBlockByUserId(
+                eq(userId), any(Instant.class)
+        )).thenReturn(Optional.of(block));
+
+        accountBlockService.unblockUser(userId, actorId);
+
+        assertNotNull(block.getUnblockedAt());
+        assertEquals(actorId, block.getUnblockedBy());
+
+        verify(accountBlockRepository).save(block);
+
+        verify(auditService).log(
+                20L, "UNBLOCK_ACCOUNT", "USER", "10",
+                "Account unblocked"
+        );
+    }
+
+    // Test 7: Reject unblocking a user who is not blocked.
+    @Test
+    void rejectUnblockingUserWhoIsNotBlocked() {
+
+        when(userRepository.existsById(anyInt())).thenReturn(true);
+
+        when(accountBlockRepository.findFirstActiveBlockByUserId(
+                eq(10), any(Instant.class)
+        )).thenReturn(Optional.empty());
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> accountBlockService.unblockUser(10, 20)
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+
+    // Test 8: Reject unblocking a nonexistent user.
+    @Test
+    void unblockNonexistentUser() {
+
+        when(userRepository.existsById(10)).thenReturn(false);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> accountBlockService.unblockUser(10, 20)
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+}

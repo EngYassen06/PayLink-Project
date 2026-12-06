@@ -18,6 +18,21 @@ services:
       retries: 10
     command: --log-bin-trust-function-creators=1
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: paylink-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: paylink_user
+      RABBITMQ_DEFAULT_PASS: paylink_pass
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   app:
     build: .
     container_name: paylink-app
@@ -27,8 +42,14 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/paylink?useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: paylink_user
       SPRING_DATASOURCE_PASSWORD: paylink_pass
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: paylink_user
+      SPRING_RABBITMQ_PASSWORD: paylink_pass
     depends_on:
       mysql:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
 volumes:
