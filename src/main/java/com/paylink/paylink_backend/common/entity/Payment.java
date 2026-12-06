@@ -1,55 +1,79 @@
 package com.paylink.paylink_backend.common.entity;
 
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Getter;
+import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
+@Getter
+@Setter
 @Entity
 @Table(name = "payment")
 public class Payment {
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "payment_id")
-    private Long paymentId;
+    @Column(name = "payment_id", nullable = false)
+    private Long id;
 
-    @Column(name = "customer_id", nullable = false)
-    private Integer customerId;
+    @NotNull
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "customer_id", nullable = false)
+    private User customer;
 
-    @Column(name = "agent_id")
-    private Integer agentId;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "agent_id")
+    private User agent;
 
-    @Column(name = "wallet_id", nullable = false)
-    private Integer walletId;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "wallet_id", nullable = false)
+    private Wallet wallet;
 
-    @Column(name = "service_id", nullable = false)
-    private Integer serviceId;
+    @NotNull
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "service_id", nullable = false)
+    private BillerService service;
 
-    @Column(name = "promotion_id")
-    private Integer promotionId;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "promotion_id")
+    private Promotion promotion;
 
-    @Column(name = "payment_reference", length = 40, nullable = false, unique = true)
+    @Size(max = 40)
+    @NotNull
+    @Column(name = "payment_reference", nullable = false, length = 40)
     private String paymentReference;
 
-    @Column(name = "idempotency_key", length = 64, nullable = false)
+    @Size(max = 64)
+    @NotNull
+    @Column(name = "idempotency_key", nullable = false, length = 64)
     private String idempotencyKey;
 
-    @Column(name = "bill_amount", precision = 18, scale = 2, nullable = false)
+    @NotNull
+    @Column(name = "bill_amount", nullable = false, precision = 18, scale = 2)
     private BigDecimal billAmount;
 
-    @Column(name = "fee_amount", precision = 19, scale = 4, nullable = false)
+    @NotNull
+    @Column(name = "fee_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal feeAmount;
 
-    @Column(name = "status", length = 12, nullable = false)
+    @Size(max = 12)
+    @NotNull
+    @Column(name = "status", nullable = false, length = 12)
     private String status;
 
+    @Size(max = 50)
     @Column(name = "failure_code", length = 50)
     private String failureCode;
 
+    @Size(max = 500)
     @Column(name = "failure_message", length = 500)
     private String failureMessage;
 
+    @Size(max = 100)
     @Column(name = "biller_reference", length = 100)
     private String billerReference;
 
@@ -59,170 +83,23 @@ public class Payment {
     @Column(name = "commission_amount", precision = 19, scale = 4)
     private BigDecimal commissionAmount;
 
+    @NotNull
+    @ColumnDefault("(0)")
     @Column(name = "retry_count", nullable = false)
-    private Integer retryCount = 0;
+    private Integer retryCount;
 
     @Column(name = "next_action_at")
-    private LocalDateTime nextActionAt;
+    private Instant nextActionAt;
 
-    @Column(name = "created_at", insertable = false, updatable = false)
-    private LocalDateTime createdAt;
+    @NotNull
+    @ColumnDefault("(utc_timestamp(3))")
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
 
-    @Column(name = "updated_at", insertable = false, updatable = false)
-    private LocalDateTime updatedAt;
+    @NotNull
+    @ColumnDefault("(utc_timestamp(3))")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
 
-    public Payment() {
-    }
 
-    public Long getPaymentId() {
-        return paymentId;
-    }
-
-    public void setPaymentId(Long paymentId) {
-        this.paymentId = paymentId;
-    }
-
-    public Integer getCustomerId() {
-        return customerId;
-    }
-
-    public void setCustomerId(Integer customerId) {
-        this.customerId = customerId;
-    }
-
-    public Integer getAgentId() {
-        return agentId;
-    }
-
-    public void setAgentId(Integer agentId) {
-        this.agentId = agentId;
-    }
-
-    public Integer getWalletId() {
-        return walletId;
-    }
-
-    public void setWalletId(Integer walletId) {
-        this.walletId = walletId;
-    }
-
-    public Integer getServiceId() {
-        return serviceId;
-    }
-
-    public void setServiceId(Integer serviceId) {
-        this.serviceId = serviceId;
-    }
-
-    public Integer getPromotionId() {
-        return promotionId;
-    }
-
-    public void setPromotionId(Integer promotionId) {
-        this.promotionId = promotionId;
-    }
-
-    public String getPaymentReference() {
-        return paymentReference;
-    }
-
-    public void setPaymentReference(String paymentReference) {
-        this.paymentReference = paymentReference;
-    }
-
-    public String getIdempotencyKey() {
-        return idempotencyKey;
-    }
-
-    public void setIdempotencyKey(String idempotencyKey) {
-        this.idempotencyKey = idempotencyKey;
-    }
-
-    public BigDecimal getBillAmount() {
-        return billAmount;
-    }
-
-    public void setBillAmount(BigDecimal billAmount) {
-        this.billAmount = billAmount;
-    }
-
-    public BigDecimal getFeeAmount() {
-        return feeAmount;
-    }
-
-    public void setFeeAmount(BigDecimal feeAmount) {
-        this.feeAmount = feeAmount;
-    }
-
-    public String getStatus() {
-        return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
-    }
-
-    public String getFailureCode() {
-        return failureCode;
-    }
-
-    public void setFailureCode(String failureCode) {
-        this.failureCode = failureCode;
-    }
-
-    public String getFailureMessage() {
-        return failureMessage;
-    }
-
-    public void setFailureMessage(String failureMessage) {
-        this.failureMessage = failureMessage;
-    }
-
-    public String getBillerReference() {
-        return billerReference;
-    }
-
-    public void setBillerReference(String billerReference) {
-        this.billerReference = billerReference;
-    }
-
-    public BigDecimal getCommissionRate() {
-        return commissionRate;
-    }
-
-    public void setCommissionRate(BigDecimal commissionRate) {
-        this.commissionRate = commissionRate;
-    }
-
-    public BigDecimal getCommissionAmount() {
-        return commissionAmount;
-    }
-
-    public void setCommissionAmount(BigDecimal commissionAmount) {
-        this.commissionAmount = commissionAmount;
-    }
-
-    public Integer getRetryCount() {
-        return retryCount;
-    }
-
-    public void setRetryCount(Integer retryCount) {
-        this.retryCount = retryCount;
-    }
-
-    public LocalDateTime getNextActionAt() {
-        return nextActionAt;
-    }
-
-    public void setNextActionAt(LocalDateTime nextActionAt) {
-        this.nextActionAt = nextActionAt;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public LocalDateTime getUpdatedAt() {
-        return updatedAt;
-    }
 }

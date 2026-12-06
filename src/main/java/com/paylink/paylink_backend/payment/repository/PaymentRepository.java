@@ -4,10 +4,14 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 
+@Repository
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query(value = """
         SELECT COALESCE(SUM(bill_amount + fee_amount), 0)
@@ -17,5 +21,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
           AND status NOT IN ('REJECTED', 'FAILED', 'REFUNDED')
         """, nativeQuery = true)
     BigDecimal sumDailyPayments(@Param("customerId") Integer customerId, @Param("startOfDay") LocalDateTime startOfDay);
-    long countByCustomerIdAndCreatedAtGreaterThanEqual(Integer customerId, LocalDateTime since);
+    @Query("SELECT COUNT(p) FROM Payment p WHERE p.customer.userId = :customerId AND p.createdAt >= :createdAt")
+    long countByCustomerIdAndCreatedAtGreaterThanEqual(@Param("customerId") Integer customerId, @Param("createdAt") LocalDateTime createdAt);
+    Optional<Payment> findByPaymentReferenceAndCustomerEmail(String paymentReference, String email);
+    List<Payment> findByCustomerEmailOrderByCreatedAtDesc(String email);
+    Optional<Payment> findByIdempotencyKeyAndCustomerEmail(String idempotencyKey, String email);
+    Optional<Payment> findByPaymentReference(String paymentReference);
 }
