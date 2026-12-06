@@ -18,6 +18,9 @@ import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.wallet.WalletServiceImpl;
+import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -228,5 +231,148 @@ class PaymentServiceTest {
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_REJECTED", outboxCaptor.getValue().getEventType());
+    }
+
+    @Test
+    void getPaymentWithHistory_returnsPaymentAndHistory() {
+        Payment payment = createLookupPayment(200L, "PAY-200");
+
+        User employee = new User();
+        employee.setFullName("Support Employee");
+
+        PaymentStatusHistory history = createLookupHistory(
+                "Initiated",
+                "Completed",
+                "BILLER_CONFIRMED",
+                employee
+        );
+
+        when(paymentRepository.findByPaymentReference("PAY-200"))
+                .thenReturn(Optional.of(payment));
+
+        when(paymentStatusHistoryRepository.findByPaymentIdOrderByChangedAt(200L))
+                .thenReturn(List.of(history));
+
+        PaymentLookupResponse result =
+                paymentService.getPaymentWithHistory("PAY-200");
+
+        assertNotNull(result);
+
+        assertEquals("PAY-200", result.payment().paymentReference());
+        assertEquals("Completed", result.payment().status());
+        assertEquals(new BigDecimal("50.00"), result.payment().amount());
+        assertEquals(new BigDecimal("2.50"), result.payment().fee());
+        assertEquals(new BigDecimal("52.50"), result.payment().totalAmount());
+
+        assertEquals(1, result.statusHistory().size());
+
+        assertEquals("Initiated", result.statusHistory().get(0).fromStatus());
+        assertEquals("Completed", result.statusHistory().get(0).toStatus());
+        assertEquals("BILLER_CONFIRMED", result.statusHistory().get(0).trigger());
+        assertEquals("Support Employee", result.statusHistory().get(0).changedBy());
+
+        verify(paymentRepository).findByPaymentReference("PAY-200");
+        verify(paymentStatusHistoryRepository)
+                .findByPaymentIdOrderByChangedAt(200L);
+    }
+
+    @Test
+    void getPaymentWithHistory_paymentNotFound_throws404() {
+        when(paymentRepository.findByPaymentReference("INVALID"))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> paymentService.getPaymentWithHistory("INVALID")
+        );
+
+        assertEquals(404, exception.getStatusCode().value());
+
+        verify(paymentStatusHistoryRepository, never())
+                .findByPaymentIdOrderByChangedAt(anyLong());
+    }
+
+    @Test
+    void getPaymentWithHistory_noHistory_returnsEmptyList() {
+        Payment payment = createLookupPayment(201L, "PAY-201");
+
+        when(paymentRepository.findByPaymentReference("PAY-201"))
+                .thenReturn(Optional.of(payment));
+
+        when(paymentStatusHistoryRepository.findByPaymentIdOrderByChangedAt(201L))
+                .thenReturn(List.of());
+
+        PaymentLookupResponse result =
+                paymentService.getPaymentWithHistory("PAY-201");
+
+        assertNotNull(result);
+        assertTrue(result.statusHistory().isEmpty());
+    }
+
+    @Test
+    void getPaymentWithHistory_automaticTransition_returnsNullChangedBy() {
+        Payment payment = createLookupPayment(202L, "PAY-202");
+
+        PaymentStatusHistory history = createLookupHistory(
+                "Initiated",
+                "FundsHeld",
+                "FUNDS_HELD_SUCCESS",
+                null
+        );
+
+        when(paymentRepository.findByPaymentReference("PAY-202"))
+                .thenReturn(Optional.of(payment));
+
+        when(paymentStatusHistoryRepository.findByPaymentIdOrderByChangedAt(202L))
+                .thenReturn(List.of(history));
+
+        PaymentLookupResponse result =
+                paymentService.getPaymentWithHistory("PAY-202");
+
+        assertNull(result.statusHistory().get(0).changedBy());
+    }
+
+    @Test
+    void getPaymentWithHistory_usesCorrectPaymentId() {
+        Payment payment = createLookupPayment(203L, "PAY-203");
+
+        when(paymentRepository.findByPaymentReference("PAY-203"))
+                .thenReturn(Optional.of(payment));
+
+        when(paymentStatusHistoryRepository.findByPaymentIdOrderByChangedAt(203L))
+                .thenReturn(List.of());
+
+        paymentService.getPaymentWithHistory("PAY-203");
+
+        verify(paymentStatusHistoryRepository)
+                .findByPaymentIdOrderByChangedAt(203L);
+    }
+
+    private Payment createLookupPayment(Long id, String reference) {
+        Payment payment = new Payment();
+        payment.setId(id);
+        payment.setPaymentReference(reference);
+        payment.setStatus("Completed");
+        payment.setBillAmount(new BigDecimal("50.00"));
+        payment.setFeeAmount(new BigDecimal("2.50"));
+        payment.setCreatedAt(Instant.now());
+
+        return payment;
+    }
+
+    private PaymentStatusHistory createLookupHistory(
+            String fromStatus,
+            String toStatus,
+            String trigger,
+            User changedBy) {
+
+        PaymentStatusHistory history = new PaymentStatusHistory();
+        history.setFromStatus(fromStatus);
+        history.setToStatus(toStatus);
+        history.setTrigger(trigger);
+        history.setChangedBy(changedBy);
+        history.setChangedAt(Instant.now());
+
+        return history;
     }
 }
