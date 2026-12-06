@@ -17,14 +17,16 @@ import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepositor
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
-import com.paylink.paylink_backend.wallet.WalletServiceImpl;
+import com.paylink.paylink_backend.wallet.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,7 +45,7 @@ class PaymentServiceTest {
     @Mock private OutboxEventRepository outboxEventRepository;
     @Mock private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     @Mock private FraudService fraudService;
-    @Mock private WalletServiceImpl walletService;
+    @Mock private WalletService walletService;
     @Mock private UserRepository userRepository;
     @Mock private WalletRepository walletRepository;
     @Mock private BillerServiceRepository billerServiceRepository;
@@ -51,6 +53,9 @@ class PaymentServiceTest {
     @Mock private BillerGateway billerGateway;
     @Mock private FeeService feeService;
     @Mock private ServiceInputFieldRepository serviceInputFieldRepository;
+
+    @Spy
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     @InjectMocks
     private PaymentService paymentService;
@@ -120,17 +125,18 @@ class PaymentServiceTest {
         assertEquals("Completed", result.status());
         verify(walletService).holdFunds(eq(1L), eq(new BigDecimal("352.50")), anyString());
         verify(walletService).captureHold(anyString());
-        verify(walletService, never()).refundFunds(anyLong(), anyLong(), any());
+        verify(walletService, never()).releaseHold(anyString());
 
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_COMPLETED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER-REF-999"));
 
         verify(paymentStatusHistoryRepository, times(4)).save(any(PaymentStatusHistory.class));
     }
 
     @Test
-    void createPayment_billerFails_refundsHoldAndRecordsFailedOutbox() {
+    void createPayment_billerFails_releasesHoldAndRecordsFailedOutbox() {
         stubCommonHappySetup();
 
         BillerPayResponse billerResponse = mock(BillerPayResponse.class);
@@ -141,12 +147,13 @@ class PaymentServiceTest {
 
         assertEquals("Refunded", result.status());
         verify(walletService).holdFunds(eq(1L), eq(new BigDecimal("352.50")), anyString());
-        verify(walletService).refundFunds(1L, 100L, new BigDecimal("352.50"));
+        verify(walletService).releaseHold(anyString());
         verify(walletService, never()).captureHold(anyString());
 
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_FAILED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER_REFUSED"));
 
         verify(paymentStatusHistoryRepository, times(5)).save(any(PaymentStatusHistory.class));
     }
@@ -163,7 +170,7 @@ class PaymentServiceTest {
         assertEquals("Unknown", result.status());
         verify(walletService).holdFunds(eq(1L), eq(new BigDecimal("352.50")), anyString());
         verify(walletService, never()).captureHold(anyString());
-        verify(walletService, never()).refundFunds(anyLong(), anyLong(), any());
+        verify(walletService, never()).releaseHold(anyString());
         verify(outboxEventRepository, never()).save(any(OutboxEvent.class));
 
         ArgumentCaptor<Payment> paymentCaptor = ArgumentCaptor.forClass(Payment.class);
@@ -211,7 +218,8 @@ class PaymentServiceTest {
 
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
-        assertEquals("PAYMENT_REJECTED", outboxCaptor.getValue().getEventType());
+        assertEquals("PAYMENT_FAILED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("Daily limit exceeded"));
     }
 
     @Test
@@ -227,6 +235,7 @@ class PaymentServiceTest {
 
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
-        assertEquals("PAYMENT_REJECTED", outboxCaptor.getValue().getEventType());
+        assertEquals("PAYMENT_FAILED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("Insufficient balance"));
     }
 }
