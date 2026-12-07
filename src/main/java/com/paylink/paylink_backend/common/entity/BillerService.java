@@ -9,6 +9,7 @@ import org.hibernate.annotations.ColumnDefault;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 @Setter
 @Getter
@@ -61,6 +62,12 @@ public class BillerService {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "fee_rule_id", nullable = false)
     private FeeRule feeRule;
+
+    @OneToMany(
+            mappedBy = "service",
+            fetch = FetchType.LAZY
+    )
+    private List<ServiceInputField> inputFields;
 
     @PrePersist
     protected void onCreate() {
