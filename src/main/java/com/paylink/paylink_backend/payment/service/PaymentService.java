@@ -1,8 +1,13 @@
 package com.paylink.paylink_backend.payment.service;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.paylink.paylink_backend.common.entity.*;
+import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
+import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
 import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.common.exception.InsufficientFundsException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.*;
 import com.paylink.paylink_backend.fee.FeeBreakdown;
 import com.paylink.paylink_backend.fee.FeeService;
@@ -19,7 +24,7 @@ import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepositor
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
-import com.paylink.paylink_backend.wallet.WalletServiceImpl;
+import com.paylink.paylink_backend.wallet.WalletService;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,7 +47,7 @@ public class PaymentService {
     private final OutboxEventRepository outboxEventRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final FraudService fraudService;
-    private final WalletServiceImpl walletService;
+    private final WalletService walletService;
     private final UserRepository userRepository;
     private final WalletRepository walletRepository;
     private final BillerServiceRepository billerServiceRepository;
@@ -50,6 +55,7 @@ public class PaymentService {
     private final BillerGateway billerGateway;
     private final FeeService feeService;
     private final ServiceInputFieldRepository serviceInputFieldRepository;
+    private final ObjectMapper objectMapper;
 
     public PaymentResponse getPayment(String paymentReference, String email) {
         Payment payment = paymentRepository
@@ -97,13 +103,13 @@ public class PaymentService {
         }
 
         User customer = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         Wallet wallet = walletRepository.findByUserId(customer.getUserId())
-                .orElseThrow(() -> new RuntimeException("Wallet not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Wallet not found"));
 
         BillerService service = billerServiceRepository.findById(request.serviceId())
-                .orElseThrow(() -> new RuntimeException("Service not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
 
         Promotion promotion = request.promotionId() != null
                 ? promotionRepository.findById(request.promotionId()).orElse(null)
@@ -152,7 +158,7 @@ public class PaymentService {
             paymentRepository.save(payment);
 
             recordStatusHistory(payment, "Initiated", "Rejected", "FRAUD_CHECK_FAILED", null);
-            recordOutboxEvent(payment, "PAYMENT_REJECTED");
+            recordFailedOutboxEvent(payment, ex.getMessage());
             throw ex;
         } catch (InsufficientFundsException ex) {
             PaymentStateFactory.from(payment.getStatus()).reject(payment);
@@ -162,7 +168,7 @@ public class PaymentService {
             paymentRepository.save(payment);
 
             recordStatusHistory(payment, "Initiated", "Rejected", "INSUFFICIENT_FUNDS", null);
-            recordOutboxEvent(payment, "PAYMENT_REJECTED");
+            recordFailedOutboxEvent(payment, ex.getMessage());
             throw ex;
         }
 
@@ -203,7 +209,7 @@ public class PaymentService {
             recordStatusHistory(payment, "SentToBiller", "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
-            recordOutboxEvent(payment, "PAYMENT_COMPLETED");
+            recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
             PaymentStateFactory.from(payment.getStatus()).fail(payment);
@@ -212,13 +218,13 @@ public class PaymentService {
             paymentRepository.save(payment);
             recordStatusHistory(payment, "SentToBiller", "Failed", "BILLER_REFUSED", null);
 
-            walletService.refundFunds(customer.getUserId().longValue(), payment.getId(), totalAmount);
+            walletService.releaseHold(payment.getPaymentReference());
 
             PaymentStateFactory.from(payment.getStatus()).refund(payment);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
             recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
-            recordOutboxEvent(payment, "PAYMENT_FAILED");
+            recordFailedOutboxEvent(payment, "BILLER_REFUSED");
 
         } else {
             PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);
@@ -249,21 +255,50 @@ public class PaymentService {
         paymentStatusHistoryRepository.save(history);
     }
 
-    private void recordOutboxEvent(Payment payment, String eventType) {
+    private void recordCompletedOutboxEvent(Payment payment) {
+        Instant completedAt = Instant.now();
+        PaymentCompletedEvent eventPayload = new PaymentCompletedEvent(
+                payment.getId(),
+                payment.getCustomer().getUserId().longValue(),
+                payment.getService().getBiller().getCode(),
+                payment.getBillAmount(),
+                payment.getFeeAmount(),
+                payment.getBillerReference(),
+                completedAt
+        );
+        saveOutboxEvent(payment, "PAYMENT_COMPLETED", eventPayload, completedAt);
+    }
+
+    private void recordFailedOutboxEvent(Payment payment, String reason) {
+        Instant failedAt = Instant.now();
+        PaymentFailedEvent eventPayload = new PaymentFailedEvent(
+                payment.getId(),
+                payment.getCustomer().getUserId().longValue(),
+                payment.getService().getBiller().getCode(),
+                payment.getBillAmount(),
+                reason,
+                failedAt
+        );
+        saveOutboxEvent(payment, "PAYMENT_FAILED", eventPayload, failedAt);
+    }
+
+    private void saveOutboxEvent(Payment payment, String eventType, Object payloadObj, Instant createdAt) {
         OutboxEvent event = new OutboxEvent();
         event.setPayment(payment);
         event.setEventType(eventType);
         event.setStatus("PENDING");
-        event.setPayload(String.format(
-                "{\"paymentReference\":\"%s\",\"status\":\"%s\",\"amount\":%s,\"failureMessage\":\"%s\"}",
-                payment.getPaymentReference(),
-                payment.getStatus(),
-                payment.getBillAmount(),
-                payment.getFailureMessage() != null ? payment.getFailureMessage() : ""
-        ));
-        event.setCreatedAt(Instant.now());
+        event.setPayload(serializePayload(payloadObj));
+        event.setCreatedAt(createdAt);
 
         outboxEventRepository.save(event);
+    }
+
+    private String serializePayload(Object payloadObj) {
+        try {
+            return objectMapper.writeValueAsString(payloadObj);
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Failed to serialize outbox event payload", ex);
+        }
     }
 
     private void savePaymentInputValues(Payment payment, Map<Integer, String> inputValues) {
@@ -277,7 +312,7 @@ public class PaymentService {
             String value = entry.getValue();
 
             ServiceInputField field = serviceInputFieldRepository.findById(fieldId)
-                    .orElseThrow(() -> new RuntimeException("Service input field not found: " + fieldId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Service input field not found: " + fieldId));
 
             PaymentInputValueId id = new PaymentInputValueId();
             id.setPaymentId(payment.getId());

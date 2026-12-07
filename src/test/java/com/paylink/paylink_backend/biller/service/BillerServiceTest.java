@@ -1,23 +1,43 @@
 package com.paylink.paylink_backend.biller.service;
 
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
+import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
+import com.paylink.paylink_backend.biller.dtos.CreateBillerServiceRequest;
+import com.paylink.paylink_backend.biller.dtos.UpdateServiceStatusRequest;
 import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
+import com.paylink.paylink_backend.biller.mappers.BillerServiceMapper;
 import com.paylink.paylink_backend.biller.services.BillerService;
 import com.paylink.paylink_backend.common.entity.Biller;
+import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
+import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
+import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -30,13 +50,25 @@ class BillerServiceTest {
     @Mock
     private BillerDtoMapper billerDtoMapper;
 
+    @Mock
+    private BillerServiceMapper billerServiceMapper;
+
+    @Mock
+    private BillerServiceRepository billerServiceRepository;
+
+    @Mock
+    private FeeRuleRepository feeRuleRepository;
+
     private BillerService billerService;
 
     @BeforeEach
     void setUp() {
         billerService = new BillerService(
                 billerDtoMapper,
-                billerRepository
+                billerRepository,
+                billerServiceMapper,
+                billerServiceRepository,
+                feeRuleRepository
         );
     }
 
@@ -107,6 +139,102 @@ class BillerServiceTest {
         );
 
         verify(billerRepository, never()).save(any(Biller.class));
+    }
+
+    @Test
+    void shouldCreateBillerServiceWithLinkedBillerAndFeeRule() {
+        Biller biller = createBiller(1, "ELECTROCO", true);
+        FeeRule feeRule = new FeeRule();
+        feeRule.setId(1);
+        CreateBillerServiceRequest request = new CreateBillerServiceRequest(
+                " electricity ",
+                " Electricity Payment ",
+                " ELECTRICITY ",
+                new BigDecimal("10.00"),
+                new BigDecimal("5000.00"),
+                1
+        );
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(billerServiceRepository.existsByBiller_IdAndCodeIgnoreCase(1, "ELECTRICITY"))
+                .thenReturn(false);
+        when(feeRuleRepository.findById(1)).thenReturn(Optional.of(feeRule));
+        when(billerServiceRepository.save(any(com.paylink.paylink_backend.common.entity.BillerService.class)))
+                .thenAnswer(invocation -> {
+                    com.paylink.paylink_backend.common.entity.BillerService service =
+                            invocation.getArgument(0);
+                    service.setId(10);
+                    return service;
+                });
+
+        BillerServiceResponse response = billerService.createBillerService(1, request);
+
+        assertEquals(new BillerServiceResponse(
+                10,
+                "ELECTRICITY",
+                "Electricity Payment",
+                "ELECTRICITY",
+                new BigDecimal("10.00"),
+                new BigDecimal("5000.00"),
+                false
+        ), response);
+
+        ArgumentCaptor<com.paylink.paylink_backend.common.entity.BillerService> serviceCaptor =
+                ArgumentCaptor.forClass(com.paylink.paylink_backend.common.entity.BillerService.class);
+        verify(billerServiceRepository).save(serviceCaptor.capture());
+        assertEquals(biller, serviceCaptor.getValue().getBiller());
+        assertEquals(feeRule, serviceCaptor.getValue().getFeeRule());
+    }
+
+    @Test
+    void shouldActivateBillerService() {
+        com.paylink.paylink_backend.common.entity.BillerService service = createService(10, true);
+        when(billerServiceRepository.findById(10)).thenReturn(Optional.of(service));
+        when(billerServiceRepository.save(service)).thenReturn(service);
+
+        BillerServiceResponse response = billerService.updateBillerServiceStatus(
+                1,
+                10,
+                new UpdateServiceStatusRequest(true)
+        );
+
+        assertTrue(service.getIsActive());
+        assertTrue(response.isActive());
+        verify(billerServiceRepository).save(service);
+    }
+
+    @Test
+    void shouldDeactivateBillerService() {
+        com.paylink.paylink_backend.common.entity.BillerService service = createService(10, true);
+        when(billerServiceRepository.findById(10)).thenReturn(Optional.of(service));
+        when(billerServiceRepository.save(service)).thenReturn(service);
+
+        BillerServiceResponse response = billerService.updateBillerServiceStatus(
+                1,
+                10,
+                new UpdateServiceStatusRequest(false)
+        );
+
+        assertFalse(service.getIsActive());
+        assertFalse(response.isActive());
+        verify(billerServiceRepository).save(service);
+    }
+
+    private com.paylink.paylink_backend.common.entity.BillerService createService(
+            Integer serviceId,
+            boolean isActive
+    ) {
+        com.paylink.paylink_backend.common.entity.BillerService service =
+                new com.paylink.paylink_backend.common.entity.BillerService();
+        service.setId(serviceId);
+        service.setBiller(createBiller(1, "ELECTROCO", true));
+        service.setCode("ELECTRICITY");
+        service.setName("Electricity Payment");
+        service.setCategory("ELECTRICITY");
+        service.setMinAmount(new BigDecimal("10.00"));
+        service.setMaxAmount(new BigDecimal("5000.00"));
+        service.setIsActive(isActive);
+        return service;
     }
 
     // GET ALL BILLERS
