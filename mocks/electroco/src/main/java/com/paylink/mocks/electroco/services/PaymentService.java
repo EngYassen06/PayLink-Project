@@ -35,39 +35,41 @@ public class PaymentService {
     public PaymentResponse processPayment(PaymentRequest request) {
         simulationService.applyConfiguredDelay();
 
-        Payment result = paymentRepository.compute(request.paymentRef(), (ref, existing) -> {
-            if (existing != null) {
-                boolean sameMeter = existing.getMeterNumber().equals(request.meterNumber());
-                boolean sameAmount = existing.getAmount().compareTo(request.amount()) == 0;
-                if (sameMeter && sameAmount) {
-                    return existing;
+        synchronized (request.meterNumber().intern()) {
+            Payment result = paymentRepository.compute(request.paymentRef(), (ref, existing) -> {
+                if (existing != null) {
+                    boolean sameMeter = existing.getMeterNumber().equals(request.meterNumber());
+                    boolean sameAmount = existing.getAmount().compareTo(request.amount()) == 0;
+                    if (sameMeter && sameAmount) {
+                        return existing;
+                    }
+                    throw new ConflictException("Payment reference already exists with different request data");
                 }
-                throw new ConflictException("Payment reference already exists with different request data");
-            }
 
-            Bill bill = billService.generateBill(request.meterNumber());
+                Bill bill = billService.generateBill(request.meterNumber());
 
-            if (bill.getStatus() == BillStatus.PAID) {
-                throw new BadRequestException("Bill is already paid for meter number " + request.meterNumber());
-            }
+                if (bill.getStatus() == BillStatus.PAID) {
+                    throw new BadRequestException("Bill is already paid for meter number " + request.meterNumber());
+                }
 
-            if (bill.getAmountDue().compareTo(request.amount()) != 0) {
-                throw new BadRequestException("Payment amount must match bill amount due: " + bill.getAmountDue());
-            }
+                if (bill.getAmountDue().compareTo(request.amount()) != 0) {
+                    throw new BadRequestException("Payment amount must match bill amount due: " + bill.getAmountDue());
+                }
 
-            Payment payment = new Payment(ref, request.meterNumber(), request.amount());
+                Payment payment = new Payment(ref, request.meterNumber(), request.amount());
 
-            if (simulationConfig.getFailureMode() == FailureMode.ALWAYS_FAIL) {
-                payment.setStatus(PaymentStatus.FAILED);
+                if (simulationConfig.getFailureMode() == FailureMode.ALWAYS_FAIL) {
+                    payment.setStatus(PaymentStatus.FAILED);
+                    return payment;
+                }
+
+                bill.setStatus(BillStatus.PAID);
+                payment.setStatus(PaymentStatus.SUCCESS);
                 return payment;
-            }
+            });
 
-            bill.setStatus(BillStatus.PAID);
-            payment.setStatus(PaymentStatus.SUCCESS);
-            return payment;
-        });
-
-        return toResponse(result);
+            return toResponse(result);
+        }
     }
 
     public PaymentResponse getPaymentStatus(String paymentRef) {
