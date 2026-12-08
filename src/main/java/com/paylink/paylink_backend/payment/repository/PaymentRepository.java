@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -25,5 +26,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     long countByCustomerIdAndCreatedAtGreaterThanEqual(@Param("customerId") Integer customerId, @Param("createdAt") LocalDateTime createdAt);
     Optional<Payment> findByPaymentReferenceAndCustomerEmail(String paymentReference, String email);
     List<Payment> findByCustomerEmailOrderByCreatedAtDesc(String email);
+    List<Payment> findByStatusAndNextActionAtLessThanEqual(String status, Instant now);
     Optional<Payment> findByIdempotencyKeyAndCustomerEmail(String idempotencyKey, String email);
 }
