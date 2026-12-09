@@ -7,7 +7,8 @@ import com.paylink.paylink_backend.common.entity.VerificationLevel;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
+import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 @Service
 public class KycService {
 
@@ -26,8 +27,7 @@ public class KycService {
 
         // Check that the target user exists.
         User user = userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         // Check that the target is a customer.
         if (user.getRole() != Role.CUSTOMER) {
@@ -37,7 +37,7 @@ public class KycService {
 
         // Check that the customer is currently BASIC.
         if (user.getVerificationLevel() != VerificationLevel.BASIC) {
-            throw new IllegalStateException(
+            throw new DuplicateResourceException(
                     "Customer is already verified or has an invalid verification level");
         }
 

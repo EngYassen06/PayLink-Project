@@ -23,8 +23,7 @@ import com.paylink.paylink_backend.wallet.WalletServiceImpl;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -54,15 +53,15 @@ public class PaymentService {
     public PaymentResponse getPayment(String paymentReference, String email) {
         Payment payment = paymentRepository
                 .findByPaymentReferenceAndCustomerEmail(paymentReference, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Payment not found"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found with reference: " + paymentReference));
         return PaymentResponse.from(payment);
     }
 
     public PaymentLookupResponse getPaymentWithHistory(String paymentReference) {
         Payment payment = paymentRepository.findByPaymentReference(paymentReference)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Payment not found"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found with reference: " + paymentReference));
 
         List<PaymentStatusHistoryResponse> history =
                 paymentStatusHistoryRepository

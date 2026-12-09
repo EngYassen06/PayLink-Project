@@ -9,7 +9,8 @@ import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import org.mockito.ArgumentCaptor;
+import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -76,7 +77,7 @@ class KycServiceTest {
                 .thenReturn(Optional.of(user));
 
         assertThrows(
-                IllegalStateException.class,
+                DuplicateResourceException.class,
                 () -> kycService.verifyUser(10, 20)
         );
 
@@ -94,7 +95,7 @@ class KycServiceTest {
                 .thenReturn(Optional.empty());
 
         assertThrows(
-                IllegalArgumentException.class,
+                ResourceNotFoundException.class,
                 () -> kycService.verifyUser(10, 20)
         );
 

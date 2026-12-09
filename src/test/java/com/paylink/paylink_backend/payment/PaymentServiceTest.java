@@ -19,7 +19,7 @@ import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryReposi
 import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.wallet.WalletServiceImpl;
 import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
-import org.springframework.web.server.ResponseStatusException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -281,12 +281,10 @@ class PaymentServiceTest {
         when(paymentRepository.findByPaymentReference("INVALID"))
                 .thenReturn(Optional.empty());
 
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
+        assertThrows(
+                ResourceNotFoundException.class,
                 () -> paymentService.getPaymentWithHistory("INVALID")
         );
-
-        assertEquals(404, exception.getStatusCode().value());
 
         verify(paymentStatusHistoryRepository, never())
                 .findByPaymentIdOrderByChangedAt(anyLong());
