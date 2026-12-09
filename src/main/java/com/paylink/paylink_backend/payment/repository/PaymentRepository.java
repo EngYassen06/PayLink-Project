@@ -26,4 +26,5 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByPaymentReferenceAndCustomerEmail(String paymentReference, String email);
     List<Payment> findByCustomerEmailOrderByCreatedAtDesc(String email);
     Optional<Payment> findByIdempotencyKeyAndCustomerEmail(String idempotencyKey, String email);
+    Optional<Payment> findByPaymentReference(String paymentReference);
 }

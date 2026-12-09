@@ -17,6 +17,8 @@ import com.paylink.paylink_backend.integration.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentStatusHistoryResponse;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -56,8 +58,27 @@ public class PaymentService {
     public PaymentResponse getPayment(String paymentReference, String email) {
         Payment payment = paymentRepository
                 .findByPaymentReferenceAndCustomerEmail(paymentReference, email)
-                .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found with reference: " + paymentReference));
         return PaymentResponse.from(payment);
+    }
+
+    public PaymentLookupResponse getPaymentWithHistory(String paymentReference) {
+        Payment payment = paymentRepository.findByPaymentReference(paymentReference)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found with reference: " + paymentReference));
+
+        List<PaymentStatusHistoryResponse> history =
+                paymentStatusHistoryRepository
+                        .findByPaymentIdOrderByChangedAt(payment.getId())
+                        .stream()
+                        .map(PaymentStatusHistoryResponse::from)
+                        .toList();
+
+        return new PaymentLookupResponse(
+                PaymentResponse.from(payment),
+                history
+        );
     }
 
     public List<PaymentResponse> getPaymentsByCustomerEmail(String email) {
