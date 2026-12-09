@@ -28,7 +28,6 @@ import com.paylink.paylink_backend.wallet.WalletService;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
