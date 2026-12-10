@@ -1,0 +1,21 @@
+package com.paylink.paylink_backend.payment.dtos;
+
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+
+import java.math.BigDecimal;
+import java.util.Map;
+
+public record PaymentRequest(
+        @NotNull(message = "Service ID is required")
+        Integer serviceId,
+
+        @NotNull(message = "Bill amount is required")
+        @DecimalMin(value = "0.01", message = "Bill amount must be greater than zero")
+        BigDecimal billAmount,
+
+        Integer promotionId,
+
+        Map<Integer, String> inputValues
+) {
+}
