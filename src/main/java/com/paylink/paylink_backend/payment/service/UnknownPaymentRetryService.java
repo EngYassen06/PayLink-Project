@@ -4,20 +4,21 @@ import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
-import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
-import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
+import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.integration.BillerGateway;
+import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
-import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
 import com.paylink.paylink_backend.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -32,6 +33,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class UnknownPaymentRetryService {
 
+    private static final int DEFAULT_MAX_ATTEMPTS = 3;
+    private static final List<Integer> DEFAULT_OFFSETS_MINUTES = List.of(1, 5, 15);
+
     private final BillerGateway billerGateway;
     private final PaymentRepository paymentRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
@@ -40,23 +44,32 @@ public class UnknownPaymentRetryService {
     private final WalletService walletService;
     private final ObjectMapper objectMapper;
 
-    @Transactional
-    public void retry(Long id) {
+    public BillerPayResponse queryBiller(Long id) {
         Payment payment = paymentRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
 
         if (!"Unknown".equals(payment.getStatus())) {
-            return;
+            return null;
         }
 
-        BillerPayResponse response = null;
         try {
-            response = billerGateway.checkStatus(
+            return billerGateway.queryStatus(
                     payment.getService().getBiller().getCode(),
-                    payment.getId()
+                    payment.getPaymentReference()
             );
         } catch (Exception ex) {
             log.warn("Retry checkStatus failed/timed out for payment {}: {}", payment.getId(), ex.getMessage());
+            return null;
+        }
+    }
+
+    @Transactional
+    public void applyResult(Long id, BillerPayResponse response) {
+        Payment payment = paymentRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
+
+        if (!"Unknown".equals(payment.getStatus())) {
+            return;
         }
 
         if (response != null && "SUCCESS".equals(response.status())) {
@@ -91,9 +104,18 @@ public class UnknownPaymentRetryService {
         }
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailedAttempt(Long id) {
+        Payment payment = paymentRepository.findByIdForUpdate(id).orElse(null);
+        if (payment == null || !"Unknown".equals(payment.getStatus())) {
+            return;
+        }
+        handleStillUnknown(payment);
+    }
+
     private void handleStillUnknown(Payment payment) {
-        int maxAttempts = getIntConfig("retry.unknown.max_attempts", 3);
-        List<Integer> offsets = getOffsetsConfig("retry.unknown.offsets_minutes", List.of(1, 5, 15));
+        int maxAttempts = getIntConfig("retry.unknown.max_attempts", DEFAULT_MAX_ATTEMPTS);
+        List<Integer> offsets = getOffsetsConfig("retry.unknown.offsets_minutes", DEFAULT_OFFSETS_MINUTES);
 
         int nextRetryCount = payment.getRetryCount() + 1;
         payment.setRetryCount(nextRetryCount);
@@ -103,11 +125,20 @@ public class UnknownPaymentRetryService {
             payment.setNextActionAt(null);
             log.info("Payment {} reached max retry attempts ({}). Leaving for reconciliation.", payment.getId(), maxAttempts);
         } else {
-            int offsetMinutes = offsets.get(Math.min(nextRetryCount, offsets.size() - 1));
-            payment.setNextActionAt(Instant.now().plus(offsetMinutes, ChronoUnit.MINUTES));
+            int deltaMinutes = calculateDeltaMinutes(offsets, nextRetryCount);
+            payment.setNextActionAt(Instant.now().plus(deltaMinutes, ChronoUnit.MINUTES));
         }
 
         paymentRepository.save(payment);
+    }
+
+    private int calculateDeltaMinutes(List<Integer> cumulativeOffsets, int nextRetryCount) {
+        int index = Math.min(nextRetryCount, cumulativeOffsets.size() - 1);
+        if (index == 0) {
+            return Math.max(1, cumulativeOffsets.get(0));
+        }
+        int delta = cumulativeOffsets.get(index) - cumulativeOffsets.get(index - 1);
+        return Math.max(1, delta);
     }
 
     private void recordStatusHistory(
@@ -173,18 +204,37 @@ public class UnknownPaymentRetryService {
             throw new IllegalStateException("Failed to serialize outbox event payload", ex);
         }
     }
+
     private int getIntConfig(String key, int defaultValue) {
         return systemConfigRepository.findById(key)
-                .map(cfg -> Integer.parseInt(cfg.getConfigValue().trim()))
+                .map(cfg -> {
+                    try {
+                        int val = Integer.parseInt(cfg.getConfigValue().trim());
+                        return val > 0 ? val : defaultValue;
+                    } catch (Exception ex) {
+                        log.warn("Invalid int config for key '{}': '{}'. Falling back to default {}.",
+                                key, cfg.getConfigValue(), defaultValue);
+                        return defaultValue;
+                    }
+                })
                 .orElse(defaultValue);
     }
 
     private List<Integer> getOffsetsConfig(String key, List<Integer> defaultValue) {
         return systemConfigRepository.findById(key)
-                .map(cfg -> Arrays.stream(cfg.getConfigValue().split(","))
-                        .map(String::trim)
-                        .map(Integer::parseInt)
-                        .toList())
+                .map(cfg -> {
+                    try {
+                        List<Integer> parsed = Arrays.stream(cfg.getConfigValue().split(","))
+                                .map(String::trim)
+                                .map(Integer::parseInt)
+                                .toList();
+                        return parsed.isEmpty() ? defaultValue : parsed;
+                    } catch (Exception ex) {
+                        log.warn("Invalid offsets config for key '{}': '{}'. Falling back to default {}.",
+                                key, cfg.getConfigValue(), defaultValue);
+                        return defaultValue;
+                    }
+                })
                 .orElse(defaultValue);
     }
 }

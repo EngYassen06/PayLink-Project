@@ -1,6 +1,7 @@
 package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,9 +26,11 @@ public class UnknownPaymentRetryWorker {
 
         for (Payment payment : duePayments) {
             try {
-                unknownPaymentRetryService.retry(payment.getId());
+                BillerPayResponse response = unknownPaymentRetryService.queryBiller(payment.getId());
+                unknownPaymentRetryService.applyResult(payment.getId(), response);
             } catch (Exception e) {
                 log.error("Failed to retry Unknown payment {}", payment.getId(), e);
+                unknownPaymentRetryService.recordFailedAttempt(payment.getId());
             }
         }
     }

@@ -14,15 +14,17 @@ import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
 import com.paylink.paylink_backend.wallet.WalletService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -45,24 +47,55 @@ class UnknownPaymentRetryServiceTest {
     private SystemConfigRepository systemConfigRepository;
     @Mock
     private WalletService walletService;
-    @Mock
-    private ObjectMapper objectMapper;
 
-    @InjectMocks
+    private ObjectMapper objectMapper;
     private UnknownPaymentRetryService retryService;
 
+    @BeforeEach
+    void setUp() {
+        objectMapper = JsonMapper.builder().build();
+        retryService = new UnknownPaymentRetryService(
+                billerGateway,
+                paymentRepository,
+                paymentStatusHistoryRepository,
+                outboxEventRepository,
+                systemConfigRepository,
+                walletService,
+                objectMapper
+        );
+    }
+
     @Test
-    void retry_whenBillerReturnsSuccess_completesPaymentCapturesHoldAndRecordsOutbox() {
+    void queryBiller_whenUnknown_callsBillerWithPaymentReference() {
+        Payment payment = buildUnknownPayment(1L, 0);
+        BillerPayResponse expected = mock(BillerPayResponse.class);
+        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
+        when(billerGateway.queryStatus("ELECTROCO", "PAY-REF-1")).thenReturn(expected);
+
+        BillerPayResponse actual = retryService.queryBiller(1L);
+
+        assertSame(expected, actual);
+        verify(billerGateway).queryStatus("ELECTROCO", "PAY-REF-1");
+    }
+
+    @Test
+    void queryBiller_whenBillerThrows_returnsNull() {
+        Payment payment = buildUnknownPayment(1L, 0);
+        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
+        when(billerGateway.queryStatus("ELECTROCO", "PAY-REF-1")).thenThrow(new RuntimeException("Timeout"));
+
+        assertNull(retryService.queryBiller(1L));
+    }
+
+    @Test
+    void applyResult_whenBillerReturnsSuccess_completesPaymentCapturesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(1L, 0);
         BillerPayResponse response = mock(BillerPayResponse.class);
         when(response.status()).thenReturn("SUCCESS");
         when(response.billerReference()).thenReturn("BILLER-REF-123");
+        when(paymentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
-        when(billerGateway.checkStatus("ELECTROCO", 1L)).thenReturn(response);
-        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
-
-        retryService.retry(1L);
+        retryService.applyResult(1L, response);
 
         assertEquals("Completed", payment.getStatus());
         assertEquals("BILLER-REF-123", payment.getBillerReference());
@@ -75,19 +108,17 @@ class UnknownPaymentRetryServiceTest {
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_COMPLETED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER-REF-123"));
     }
 
     @Test
-    void retry_whenBillerReturnsFailed_failsAndRefundsPaymentReleasesHoldAndRecordsOutbox() {
+    void applyResult_whenBillerReturnsFailed_failsAndRefundsPaymentReleasesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(2L, 0);
         BillerPayResponse response = mock(BillerPayResponse.class);
         when(response.status()).thenReturn("FAILED");
+        when(paymentRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(payment));
 
-        when(paymentRepository.findById(2L)).thenReturn(Optional.of(payment));
-        when(billerGateway.checkStatus("ELECTROCO", 2L)).thenReturn(response);
-        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
-
-        retryService.retry(2L);
+        retryService.applyResult(2L, response);
 
         assertEquals("Refunded", payment.getStatus());
         assertEquals("BILLER_REFUSED", payment.getFailureCode());
@@ -100,37 +131,67 @@ class UnknownPaymentRetryServiceTest {
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_FAILED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER_REFUSED"));
     }
 
     @Test
-    void retry_whenStillUnknownBeforeMaxAttempts_incrementsRetryCountAndSchedulesNextAction() {
-        Payment payment = buildUnknownPayment(3L, 0);
-        when(paymentRepository.findById(3L)).thenReturn(Optional.of(payment));
-        when(billerGateway.checkStatus("ELECTROCO", 3L)).thenThrow(new RuntimeException("Timeout"));
-        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty()); // uses defaults: max=3, offsets=[1,5,15]
+    void applyResult_whenStillUnknown_schedulesExactDeltaBackoff() {
+        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty()); // defaults: max=3, offsets=[1,5,15] -> deltas [4, 10]
 
-        Instant before = Instant.now();
-        retryService.retry(3L);
+        // Attempt 1 (retryCount 0 -> 1): delta = 5 - 1 = 4 minutes
+        Payment attempt1 = buildUnknownPayment(3L, 0);
+        when(paymentRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt1));
+        Instant before1 = Instant.now();
 
-        assertEquals("Unknown", payment.getStatus());
-        assertEquals(1, payment.getRetryCount());
-        assertNotNull(payment.getNextActionAt());
-        assertTrue(payment.getNextActionAt().isAfter(before));
+        retryService.applyResult(3L, null);
+
+        assertEquals("Unknown", attempt1.getStatus());
+        assertEquals(1, attempt1.getRetryCount());
+        long seconds1 = Duration.between(before1, attempt1.getNextActionAt()).getSeconds();
+        assertTrue(seconds1 >= 238 && seconds1 <= 245, "Expected ~4 minutes (240s), got " + seconds1);
+
+        // Attempt 2 (retryCount 1 -> 2): delta = 15 - 5 = 10 minutes
+        Payment attempt2 = buildUnknownPayment(3L, 1);
+        when(paymentRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt2));
+        Instant before2 = Instant.now();
+
+        retryService.applyResult(3L, null);
+
+        assertEquals("Unknown", attempt2.getStatus());
+        assertEquals(2, attempt2.getRetryCount());
+        long seconds2 = Duration.between(before2, attempt2.getNextActionAt()).getSeconds();
+        assertTrue(seconds2 >= 598 && seconds2 <= 605, "Expected ~10 minutes (600s), got " + seconds2);
+    }
+
+    @Test
+    void applyResult_whenBillerReturnsPendingOrNotFound_staysUnknownAndSchedulesRetry() {
+        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty());
+
+        for (String status : new String[]{"PENDING", "NOT_FOUND"}) {
+            Payment payment = buildUnknownPayment(6L, 0);
+            BillerPayResponse response = mock(BillerPayResponse.class);
+            when(response.status()).thenReturn(status);
+            when(paymentRepository.findByIdForUpdate(6L)).thenReturn(Optional.of(payment));
+
+            retryService.applyResult(6L, response);
+
+            assertEquals("Unknown", payment.getStatus());
+            assertEquals(1, payment.getRetryCount());
+            assertNotNull(payment.getNextActionAt());
+        }
 
         verify(walletService, never()).captureHold(any());
         verify(walletService, never()).releaseHold(any());
         verify(outboxEventRepository, never()).save(any());
-        verify(paymentRepository).save(payment);
     }
 
     @Test
-    void retry_whenStillUnknownAtMaxAttempts_clearsNextActionAtAndDoesNotReleaseHold() {
-        Payment payment = buildUnknownPayment(4L, 2); // دي المحاولة رقم 3 (max_attempts = 3)
-        when(paymentRepository.findById(4L)).thenReturn(Optional.of(payment));
-        when(billerGateway.checkStatus("ELECTROCO", 4L)).thenReturn(null);
+    void applyResult_whenStillUnknownAtMaxAttempts_clearsNextActionAtAndDoesNotReleaseHold() {
+        Payment payment = buildUnknownPayment(4L, 2); // Attempt 3 (max_attempts = 3)
+        when(paymentRepository.findByIdForUpdate(4L)).thenReturn(Optional.of(payment));
         when(systemConfigRepository.findById(any())).thenReturn(Optional.empty());
 
-        retryService.retry(4L);
+        retryService.applyResult(4L, null);
 
         assertEquals("Unknown", payment.getStatus());
         assertEquals(3, payment.getRetryCount());
@@ -143,14 +204,38 @@ class UnknownPaymentRetryServiceTest {
     }
 
     @Test
-    void retry_whenPaymentIsNoLongerUnknown_doesNothing() {
+    void applyResult_whenWalletThrows_propagatesAndRecordFailedAttemptIncrementsRetry() {
+        Payment payment = buildUnknownPayment(7L, 0);
+        BillerPayResponse response = mock(BillerPayResponse.class);
+        when(response.status()).thenReturn("FAILED");
+        when(paymentRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(payment));
+        doThrow(new RuntimeException("Wallet unavailable")).when(walletService).releaseHold("PAY-REF-7");
+
+        assertThrows(RuntimeException.class, () -> retryService.applyResult(7L, response));
+
+        // Simulate worker catch block calling recordFailedAttempt in a new transaction on the rolled-back Unknown payment
+        Payment rolledBackPayment = buildUnknownPayment(7L, 0);
+        when(paymentRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(rolledBackPayment));
+        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty());
+
+        retryService.recordFailedAttempt(7L);
+
+        assertEquals("Unknown", rolledBackPayment.getStatus());
+        assertEquals(1, rolledBackPayment.getRetryCount());
+        assertNotNull(rolledBackPayment.getNextActionAt());
+        verify(paymentRepository).save(rolledBackPayment);
+    }
+
+    @Test
+    void applyResult_whenPaymentIsNoLongerUnknown_returnsQuietly() {
         Payment payment = buildUnknownPayment(5L, 0);
         payment.setStatus("Completed");
-        when(paymentRepository.findById(5L)).thenReturn(Optional.of(payment));
+        when(paymentRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(payment));
 
-        retryService.retry(5L);
+        retryService.applyResult(5L, mock(BillerPayResponse.class));
 
-        verifyNoInteractions(billerGateway, walletService, outboxEventRepository, paymentStatusHistoryRepository);
+        verifyNoInteractions(walletService, outboxEventRepository, paymentStatusHistoryRepository);
+        verify(paymentRepository, never()).save(any());
     }
 
     private Payment buildUnknownPayment(Long id, int retryCount) {
