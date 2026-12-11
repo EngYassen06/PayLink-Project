@@ -1,11 +1,7 @@
 package com.paylink.mocks.aquaco;
 
-import com.paylink.mocks.aquaco.common.FailureMode;
 import com.paylink.mocks.aquaco.config.SimulationConfig;
-import com.paylink.mocks.aquaco.dtos.PayWaterBillRequest;
-import com.paylink.mocks.aquaco.dtos.PayWaterBillResponse;
-import com.paylink.mocks.aquaco.dtos.SettlementResponse;
-import com.paylink.mocks.aquaco.dtos.WaterBillResponse;
+import com.paylink.mocks.aquaco.config.SimulationConfig.FailureMode;
 import com.paylink.mocks.aquaco.repositories.WaterBillRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,11 +9,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
-
-import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -43,54 +38,98 @@ class AquaIntegrationTests {
     }
 
     @Test
-    void testGetAndPayWaterBillWithIdempotencyAndSettlement() {
-        WaterBillResponse bill = client.get()
-                .uri("/api/v1/bills/WTR-1001")
+    void testSoapInquiryAndPaymentWithDelayAndValidation() {
+        String inquiryXml = """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                   <soap:Body>
+                      <GetWaterBillRequest>
+                         <accountNumber>WTR-1001</accountNumber>
+                      </GetWaterBillRequest>
+                   </soap:Body>
+                </soap:Envelope>
+                """;
+
+        long start = System.currentTimeMillis();
+        String inquiryRes = client.post()
+                .uri("/ws/water")
+                .contentType(MediaType.TEXT_XML)
+                .body(inquiryXml)
                 .retrieve()
-                .body(WaterBillResponse.class);
+                .body(String.class);
+        long elapsed = System.currentTimeMillis() - start;
 
-        assertNotNull(bill);
-        assertEquals("AQ-BILL-001", bill.billId());
-        assertEquals("UNPAID", bill.status());
+        assertNotNull(inquiryRes);
+        assertTrue(inquiryRes.contains("<billId>AQ-BILL-001</billId>"));
+        assertTrue(elapsed >= 1900, "Expected natural delay between 2-4 seconds");
 
-        PayWaterBillRequest payReq = new PayWaterBillRequest("PL-WTR-001", new BigDecimal("145.50"));
-        PayWaterBillResponse paid = client.post()
-                .uri("/api/v1/bills/AQ-BILL-001/pay")
-                .body(payReq)
-                .retrieve()
-                .body(PayWaterBillResponse.class);
+        // تسريع باقي التيست
+        simulationConfig.setDelayMs(0L);
 
-        assertNotNull(paid);
-        assertEquals("PAID", paid.status());
-
-        PayWaterBillResponse idempotent = client.post()
-                .uri("/api/v1/bills/AQ-BILL-001/pay")
-                .body(payReq)
-                .retrieve()
-                .body(PayWaterBillResponse.class);
-        assertEquals("PAID", idempotent.status());
-
-        PayWaterBillRequest conflictReq = new PayWaterBillRequest("PL-WTR-999", new BigDecimal("145.50"));
-        HttpClientErrorException ex = assertThrows(HttpClientErrorException.class, () ->
-                client.post().uri("/api/v1/bills/AQ-BILL-001/pay").body(conflictReq).retrieve().toBodilessEntity()
+        // رفض المبلغ الأكبر من قيمة الفاتورة
+        String overpaymentXml = """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                   <soap:Body>
+                      <PayWaterBillRequest>
+                         <billId>AQ-BILL-001</billId>
+                         <paymentRef>PL-WTR-OVER</paymentRef>
+                         <amount>500.00</amount>
+                      </PayWaterBillRequest>
+                   </soap:Body>
+                </soap:Envelope>
+                """;
+        HttpClientErrorException overEx = assertThrows(HttpClientErrorException.class, () ->
+                client.post().uri("/ws/water").contentType(MediaType.TEXT_XML).body(overpaymentXml).retrieve().toBodilessEntity()
         );
-        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, overEx.getStatusCode());
 
-        SettlementResponse settlement = client.get()
-                .uri("/api/v1/settlement")
+        // دفع صحيح
+        String payXml = """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                   <soap:Body>
+                      <PayWaterBillRequest>
+                         <billId>AQ-BILL-001</billId>
+                         <paymentRef>PL-WTR-001</paymentRef>
+                         <amount>145.50</amount>
+                      </PayWaterBillRequest>
+                   </soap:Body>
+                </soap:Envelope>
+                """;
+        String payRes = client.post()
+                .uri("/ws/water")
+                .contentType(MediaType.TEXT_XML)
+                .body(payXml)
                 .retrieve()
-                .body(SettlementResponse.class);
-        assertNotNull(settlement);
-        assertEquals(1, settlement.totalPaidBills());
-        assertEquals(0, new BigDecimal("145.50").compareTo(settlement.totalCollectedAmount()));
+                .body(String.class);
+        assertNotNull(payRes);
+        assertTrue(payRes.contains("<status>PAID</status>"));
+
+        // Idempotency بنفس المرجع
+        String idempotentRes = client.post()
+                .uri("/ws/water")
+                .contentType(MediaType.TEXT_XML)
+                .body(payXml)
+                .retrieve()
+                .body(String.class);
+        assertTrue(idempotentRes.contains("<status>PAID</status>"));
     }
 
     @Test
-    void testAlwaysFailSimulationMode() {
+    void testAlwaysFailMode() {
+        simulationConfig.setDelayMs(0L);
         simulationConfig.setFailureMode(FailureMode.ALWAYS_FAIL);
 
+        String inquiryXml = """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                   <soap:Body>
+                      <GetWaterBillRequest>
+                         <accountNumber>WTR-1001</accountNumber>
+                      </GetWaterBillRequest>
+                   </soap:Body>
+                </soap:Envelope>
+                """;
+
         HttpServerErrorException ex = assertThrows(HttpServerErrorException.class, () ->
-                client.get().uri("/api/v1/bills/WTR-1001").retrieve().toBodilessEntity()
+                client.post().uri("/ws/water").contentType(MediaType.TEXT_XML).body(inquiryXml).retrieve().toBodilessEntity()
         );
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
     }
