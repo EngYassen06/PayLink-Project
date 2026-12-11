@@ -1,12 +1,15 @@
 package com.paylink.paylink_backend.payment.repository;
 
 import com.paylink.paylink_backend.common.entity.Payment;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +28,14 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     long countByCustomerIdAndCreatedAtGreaterThanEqual(@Param("customerId") Integer customerId, @Param("createdAt") LocalDateTime createdAt);
     Optional<Payment> findByPaymentReferenceAndCustomerEmail(String paymentReference, String email);
     List<Payment> findByCustomerEmailOrderByCreatedAtDesc(String email);
+    List<Payment> findByStatusAndNextActionAtLessThanEqual(String status, Instant now);
     Optional<Payment> findByIdempotencyKeyAndCustomerEmail(String idempotencyKey, String email);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.id = :id")
+    Optional<Payment> findByIdForUpdate(@Param("id") Long id);
     Optional<Payment> findByPaymentReference(String paymentReference);
+    @Query("SELECT new com.paylink.paylink_backend.payment.repository.BillerQueryInfo(p.paymentReference, b.code) " +
+            "FROM Payment p JOIN p.service s JOIN s.biller b " +
+            "WHERE p.id = :id AND p.status = 'Unknown'")
+    Optional<BillerQueryInfo> findQueryInfo(@Param("id") Long id);
 }

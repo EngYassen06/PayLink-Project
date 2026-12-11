@@ -184,6 +184,7 @@ public class PaymentService {
         try {
             response = billerGateway.pay(new BillerPayRequest(
                     payment.getId(),
+                    payment.getPaymentReference(),
                     service.getBiller().getCode(),
                     String.valueOf(customer.getUserId()),
                     payment.getBillAmount()
