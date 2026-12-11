@@ -14,7 +14,7 @@ public record ReconciliationReportResponse(
         Instant receivedAt,
         int totalRecords,
         int matchedCount,
-        int discrepancyCount,
+        int differenceCount,
         List<ReconciliationDifferenceDto> discrepancies
 ) {
 }

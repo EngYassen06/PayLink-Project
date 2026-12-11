@@ -141,7 +141,7 @@ class ReconciliationServiceTest {
         assertEquals("DISCREPANCIES_FOUND", report.status());
         assertEquals(1, report.totalRecords());
         assertEquals(0, report.matchedCount());
-        assertEquals(1, report.discrepancyCount());
+        assertEquals(1, report.differenceCount());
         assertEquals(ReconciliationDifference.TYPE_STATUS_MISMATCH, report.discrepancies().get(0).differenceType());
         assertEquals("PAY-HC7-001", report.discrepancies().get(0).paymentReference());
         assertTrue(report.discrepancies().get(0).detail().contains("PayLink=Failed"));
@@ -175,7 +175,7 @@ class ReconciliationServiceTest {
         ReconciliationReportResponse report = reconciliationService.runReconciliation(request, 99L);
 
         assertEquals("DISCREPANCIES_FOUND", report.status());
-        assertEquals(3, report.discrepancyCount());
+        assertEquals(3, report.differenceCount());
 
         List<String> types = report.discrepancies().stream()
                 .map(d -> d.differenceType())
@@ -203,5 +203,36 @@ class ReconciliationServiceTest {
                 () -> reconciliationService.runReconciliation(request, 99L)
         );
         verify(settlementFileRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void runReconciliation_duplicateLineInFile_flagsDuplicateEntry() {
+        Payment completedPayment = buildPayment(401L, "PAY-DUP-01", "Completed", "150.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "elec_dup_line.csv"))
+                .thenReturn(false);
+        when(paymentRepository.findByPaymentReference("PAY-DUP-01"))
+                .thenReturn(Optional.of(completedPayment));
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of(completedPayment));
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "elec_dup_line.csv",
+                List.of(
+                        new SettlementRecordItemRequest("PAY-DUP-01", new BigDecimal("150.00"), "COMPLETED"),
+                        new SettlementRecordItemRequest("PAY-DUP-01", new BigDecimal("150.00"), "COMPLETED")
+                )
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, 99L);
+
+        assertEquals("DISCREPANCIES_FOUND", report.status());
+        assertEquals(2, report.totalRecords());
+        assertEquals(1, report.matchedCount());
+        assertEquals(1, report.differenceCount());
+        assertEquals(ReconciliationDifference.TYPE_DUPLICATE_ENTRY, report.discrepancies().get(0).differenceType());
     }
 }

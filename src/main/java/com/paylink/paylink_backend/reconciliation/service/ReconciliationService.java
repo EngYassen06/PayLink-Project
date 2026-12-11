@@ -114,7 +114,7 @@ public class ReconciliationService {
                         savedFile,
                         savedRecord,
                         payment,
-                        ReconciliationDifference.TYPE_STATUS_MISMATCH,
+                        ReconciliationDifference.TYPE_DUPLICATE_ENTRY,
                         "Duplicate settlement entry for payment " + payment.getPaymentReference(),
                         now
                 )));

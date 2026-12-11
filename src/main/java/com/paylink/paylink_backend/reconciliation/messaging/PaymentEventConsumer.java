@@ -10,17 +10,34 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Idempotent RabbitMQ listener placeholder for payment lifecycle events on
+ * {@code reconciliation.payment.queue} (Issue #18).
+ * <p>
+ * Settlement reconciliation currently compares uploaded biller files directly
+ * against the authoritative {@code payment} table. Once the transactional outbox
+ * publisher (Issue #10) is wired, this consumer can be extended to persist or
+ * project real-time event state if needed.
+ */
 @Component
 @RabbitListener(queues = RabbitMqConfig.RECONCILIATION_PAYMENT_QUEUE)
 public class PaymentEventConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentEventConsumer.class);
+    private static final int MAX_TRACKED_EVENTS = 10_000;
 
-    private final Map<String, String> observedPaymentOutcomes = new ConcurrentHashMap<>();
+    private final Set<String> observedEventKeys = Collections.synchronizedSet(
+            Collections.newSetFromMap(new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > MAX_TRACKED_EVENTS;
+                }
+            })
+    );
 
     @RabbitHandler
     public void onPaymentCompleted(PaymentCompletedEvent event) {
@@ -28,13 +45,12 @@ public class PaymentEventConsumer {
             return;
         }
         String key = "COMPLETED:" + event.paymentId();
-        String previous = observedPaymentOutcomes.putIfAbsent(key, "COMPLETED");
-        if (previous != null) {
+        if (!observedEventKeys.add(key)) {
             log.debug("Ignoring duplicate PaymentCompletedEvent for paymentId={}", event.paymentId());
             return;
         }
         log.info(
-                "Reconciliation recorded completed payment event: paymentId={}, billerCode={}, amount={}",
+                "Reconciliation observed completed payment event: paymentId={}, billerCode={}, amount={}",
                 event.paymentId(),
                 event.billerCode(),
                 event.amount()
@@ -47,13 +63,12 @@ public class PaymentEventConsumer {
             return;
         }
         String key = "FAILED:" + event.paymentId();
-        String previous = observedPaymentOutcomes.putIfAbsent(key, "FAILED");
-        if (previous != null) {
+        if (!observedEventKeys.add(key)) {
             log.debug("Ignoring duplicate PaymentFailedEvent for paymentId={}", event.paymentId());
             return;
         }
         log.info(
-                "Reconciliation recorded failed payment event: paymentId={}, billerCode={}, reason={}",
+                "Reconciliation observed failed payment event: paymentId={}, billerCode={}, reason={}",
                 event.paymentId(),
                 event.billerCode(),
                 event.reason()
@@ -61,6 +76,8 @@ public class PaymentEventConsumer {
     }
 
     public Set<String> getProcessedEventKeys() {
-        return Collections.unmodifiableSet(observedPaymentOutcomes.keySet());
+        synchronized (observedEventKeys) {
+            return Set.copyOf(observedEventKeys);
+        }
     }
 }

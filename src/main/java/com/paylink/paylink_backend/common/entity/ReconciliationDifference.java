@@ -26,6 +26,7 @@ public class ReconciliationDifference {
     public static final String TYPE_AMOUNT_MISMATCH = "AMOUNT_MISMATCH";
     public static final String TYPE_MISSING_IN_SETTLEMENT = "MISSING_IN_SETTLEMENT";
     public static final String TYPE_MISSING_IN_PAYLINK = "MISSING_IN_PAYLINK";
+    public static final String TYPE_DUPLICATE_ENTRY = "DUPLICATE_ENTRY";
 
     public static final String REVIEW_OPEN = "OPEN";
     public static final String REVIEW_RESOLVED = "RESOLVED";
