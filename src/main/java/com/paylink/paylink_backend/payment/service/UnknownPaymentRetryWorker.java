@@ -30,7 +30,11 @@ public class UnknownPaymentRetryWorker {
                 unknownPaymentRetryService.applyResult(payment.getId(), response);
             } catch (Exception e) {
                 log.error("Failed to retry Unknown payment {}", payment.getId(), e);
-                unknownPaymentRetryService.recordFailedAttempt(payment.getId());
+                try {
+                    unknownPaymentRetryService.recordFailedAttempt(payment.getId());
+                } catch (Exception recordEx) {
+                    log.error("Failed to record failed retry attempt for payment {}", payment.getId(), recordEx);
+                }
             }
         }
     }

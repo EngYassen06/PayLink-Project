@@ -9,6 +9,7 @@ import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
@@ -67,9 +68,9 @@ class UnknownPaymentRetryServiceTest {
 
     @Test
     void queryBiller_whenUnknown_callsBillerWithPaymentReference() {
-        Payment payment = buildUnknownPayment(1L, 0);
         BillerPayResponse expected = mock(BillerPayResponse.class);
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
+        when(paymentRepository.findQueryInfo(1L))
+                .thenReturn(Optional.of(new BillerQueryInfo("PAY-REF-1", "ELECTROCO")));
         when(billerGateway.queryStatus("ELECTROCO", "PAY-REF-1")).thenReturn(expected);
 
         BillerPayResponse actual = retryService.queryBiller(1L);
@@ -80,11 +81,19 @@ class UnknownPaymentRetryServiceTest {
 
     @Test
     void queryBiller_whenBillerThrows_returnsNull() {
-        Payment payment = buildUnknownPayment(1L, 0);
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
+        when(paymentRepository.findQueryInfo(1L))
+                .thenReturn(Optional.of(new BillerQueryInfo("PAY-REF-1", "ELECTROCO")));
         when(billerGateway.queryStatus("ELECTROCO", "PAY-REF-1")).thenThrow(new RuntimeException("Timeout"));
 
         assertNull(retryService.queryBiller(1L));
+    }
+
+    @Test
+    void queryBiller_whenQueryInfoEmpty_returnsNullWithoutCallingBiller() {
+        when(paymentRepository.findQueryInfo(1L)).thenReturn(Optional.empty());
+
+        assertNull(retryService.queryBiller(1L));
+        verifyNoInteractions(billerGateway);
     }
 
     @Test

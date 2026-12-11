@@ -10,6 +10,7 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
@@ -45,20 +46,15 @@ public class UnknownPaymentRetryService {
     private final ObjectMapper objectMapper;
 
     public BillerPayResponse queryBiller(Long id) {
-        Payment payment = paymentRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
-
-        if (!"Unknown".equals(payment.getStatus())) {
+        BillerQueryInfo info = paymentRepository.findQueryInfo(id).orElse(null);
+        if (info == null) {
             return null;
         }
 
         try {
-            return billerGateway.queryStatus(
-                    payment.getService().getBiller().getCode(),
-                    payment.getPaymentReference()
-            );
+            return billerGateway.queryStatus(info.billerCode(), info.paymentReference());
         } catch (Exception ex) {
-            log.warn("Retry checkStatus failed/timed out for payment {}: {}", payment.getId(), ex.getMessage());
+            log.warn("Retry queryStatus failed/timed out for payment {}: {}", id, ex.getMessage());
             return null;
         }
     }
