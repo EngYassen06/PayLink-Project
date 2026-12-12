@@ -109,19 +109,39 @@ public class PaymentService {
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
 
-        Promotion promotion = request.promotionId() != null
-                ? promotionRepository.findById(request.promotionId()).orElse(null)
-                : null;
+        Instant now = Instant.now();
+
+        Promotion promotion = null;
+
+        if (request.promotionId() != null) {
+            promotion = promotionRepository.findById(request.promotionId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Promotion not found"));
+
+            if (!promotion.getBiller().getId().equals(service.getBiller().getId())) {
+                throw new IllegalArgumentException("Promotion does not belong to this biller");
+            }
+
+            if (!Boolean.TRUE.equals(promotion.getIsEnabled())
+                    || now.isBefore(promotion.getStartsAt())
+                    || now.isAfter(promotion.getEndsAt())) {
+                throw new IllegalArgumentException("Promotion is not currently active");
+            }
+        }
 
         FeeBreakdown feeBreakdown = feeService.calculateFee(
-                service.getBiller().getCode(),
+                service.getFeeRule(),
                 request.billAmount()
         );
 
         BigDecimal feeAmount = feeBreakdown.feeAmount();
         BigDecimal totalAmount = feeBreakdown.totalAmount();
 
-        Instant now = Instant.now();
+        if (promotion != null) {
+            feeAmount = BigDecimal.ZERO.setScale(2);
+            totalAmount = request.billAmount().add(feeAmount);
+        }
+
+
         Payment payment = new Payment();
         payment.setCustomer(customer);
         payment.setWallet(wallet);
