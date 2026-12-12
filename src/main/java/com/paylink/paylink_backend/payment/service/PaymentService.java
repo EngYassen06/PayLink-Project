@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-
+import java.math.RoundingMode;
 @Service
 @AllArgsConstructor
 public class PaymentService {
@@ -227,6 +227,26 @@ public class PaymentService {
             recordStatusHistory(payment, "SentToBiller", "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
+
+            if (payment.getAgent() != null) {
+                BigDecimal commissionRate = new BigDecimal("0.40");
+
+                BigDecimal commissionAmount = payment.getFeeAmount()
+                        .multiply(commissionRate)
+                        .setScale(4, RoundingMode.HALF_UP);
+
+                payment.setCommissionRate(commissionRate);
+                payment.setCommissionAmount(commissionAmount);
+
+                paymentRepository.save(payment);
+
+                walletService.creditCommission(
+                        payment.getAgent().getUserId().longValue(),
+                        commissionAmount,
+                        payment.getPaymentReference()
+                );
+            }
+
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {

@@ -125,6 +125,32 @@ class PaymentServiceTest {
         });
     }
 
+    private void stubCommonHappySetupWithAgent() {
+        stubCommonSetup();
+
+        User agent = new User();
+        agent.setUserId(2);
+        agent.setRole(Role.AGENT);
+
+        when(feeService.calculateFee(any(FeeRule.class), eq(new BigDecimal("350.00"))))
+                .thenReturn(new FeeBreakdown(
+                        new BigDecimal("350.00"),
+                        new BigDecimal("2.50"),
+                        new BigDecimal("352.50")
+                ));
+
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
+            Payment p = invocation.getArgument(0);
+            p.setAgent(agent);
+
+            if (p.getId() == null) {
+                p.setId(100L);
+            }
+
+            return p;
+        });
+    }
+
     @Test
     void createPayment_happyPath_completesAndCapturesHoldAndRecordsOutbox() {
         stubCommonHappySetup();
@@ -147,6 +173,12 @@ class PaymentServiceTest {
         assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER-REF-999"));
 
         verify(paymentStatusHistoryRepository, times(4)).save(any(PaymentStatusHistory.class));
+
+        verify(walletService, never()).creditCommission(
+                anyLong(),
+                any(BigDecimal.class),
+                anyString()
+        );
     }
 
     @Test
@@ -170,6 +202,12 @@ class PaymentServiceTest {
         assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER_REFUSED"));
 
         verify(paymentStatusHistoryRepository, times(5)).save(any(PaymentStatusHistory.class));
+
+        verify(walletService, never()).creditCommission(
+                anyLong(),
+                any(BigDecimal.class),
+                anyString()
+        );
     }
 
     @Test
@@ -251,6 +289,38 @@ class PaymentServiceTest {
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_FAILED", outboxCaptor.getValue().getEventType());
         assertTrue(outboxCaptor.getValue().getPayload().contains("Insufficient balance"));
+    }
+
+    @Test
+    void createPayment_successWithAgent_creditsCommission() {
+        stubCommonHappySetupWithAgent();
+
+        BillerPayResponse billerResponse = mock(BillerPayResponse.class);
+        when(billerResponse.status()).thenReturn("SUCCESS");
+        when(billerResponse.billerReference()).thenReturn("BILLER-REF-999");
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenReturn(billerResponse);
+
+        PaymentResponse result = paymentService.createPayment(
+                IDEMPOTENCY_KEY,
+                request,
+                EMAIL
+        );
+
+        assertEquals("Completed", result.status());
+
+        // 40% of the 2.50 EGP service fee = 1.00 EGP
+        verify(walletService).creditCommission(
+                eq(2L),
+                eq(new BigDecimal("1.0000")),
+                anyString()
+        );
+
+        verify(paymentRepository, atLeastOnce()).save(argThat(payment ->
+                payment.getCommissionRate() != null
+                        && payment.getCommissionRate().compareTo(new BigDecimal("0.40")) == 0
+                        && payment.getCommissionAmount() != null
+                        && payment.getCommissionAmount().compareTo(new BigDecimal("1.0000")) == 0
+        ));
     }
 
     @Test
