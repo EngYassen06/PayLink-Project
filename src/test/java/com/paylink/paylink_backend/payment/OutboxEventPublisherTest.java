@@ -43,7 +43,15 @@ class OutboxEventPublisherTest {
     @Test
     void publish_whenPendingCompletedEvent_publishesAndMarksPublished() {
         PaymentCompletedEvent payload = new PaymentCompletedEvent(
-                1L, 100L, "ELECTROCO", new BigDecimal("100.00"), new BigDecimal("5.00"), "B-REF-1", Instant.now()
+                1L,
+                100L,
+                "ELECTROCO",
+                new BigDecimal("100.00"),
+                new BigDecimal("5.00"),
+                "B-REF-1",
+                Instant.now(),
+                null,
+                null
         );
         OutboxEvent row = buildEvent(10L, "PAYMENT_COMPLETED", "PENDING", objectMapper.writeValueAsString(payload));
         when(outboxEventRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(row));

@@ -157,6 +157,7 @@ public class UnknownPaymentRetryService {
 
     private void recordCompletedOutboxEvent(Payment payment) {
         Instant completedAt = Instant.now();
+
         PaymentCompletedEvent eventPayload = new PaymentCompletedEvent(
                 payment.getId(),
                 payment.getCustomer().getUserId().longValue(),
@@ -164,8 +165,13 @@ public class UnknownPaymentRetryService {
                 payment.getBillAmount(),
                 payment.getFeeAmount(),
                 payment.getBillerReference(),
-                completedAt
+                completedAt,
+                payment.getAgent() != null
+                        ? payment.getAgent().getUserId().longValue()
+                        : null,
+                payment.getCommissionAmount()
         );
+
         saveOutboxEvent(payment, "PAYMENT_COMPLETED", eventPayload, completedAt);
     }
 
