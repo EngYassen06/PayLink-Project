@@ -105,7 +105,9 @@ class RabbitMqConfigTest {
                 new BigDecimal("150.50"),
                 new BigDecimal("2.50"),
                 "BILLER-REF-99",
-                Instant.parse("2026-12-04T20:00:00Z")
+                Instant.parse("2026-12-04T20:00:00Z"),
+                null,
+                null
         );
 
         Message message = converter.toMessage(original, new MessageProperties());

@@ -10,5 +10,7 @@ public record PaymentCompletedEvent(
         BigDecimal amount,
         BigDecimal fee,
         String billerReference,
-        Instant completedAt
+        Instant completedAt,
+        Long agentId,
+        BigDecimal commissionAmount
 ) {}

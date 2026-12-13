@@ -34,6 +34,6 @@ public class TieredFeeStrategy implements FeeCalculationStrategy {
                 .map(FeeTier::getFeeAmount)
                 .findFirst()
                 .orElseThrow(() ->
-                        new IllegalStateException("No matching fee tier found"));
+                        new IllegalArgumentException("No matching fee tier found for this amount"));
     }
 }

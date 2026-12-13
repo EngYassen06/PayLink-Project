@@ -17,7 +17,6 @@ import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepositor
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
-import com.paylink.paylink_backend.wallet.WalletServiceImpl;
 import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import java.util.List;
@@ -292,7 +291,7 @@ class PaymentServiceTest {
     }
 
     @Test
-    void createPayment_successWithAgent_creditsCommission() {
+    void createPayment_successWithAgent_recordsCommissionInOutbox() {
         stubCommonHappySetupWithAgent();
 
         BillerPayResponse billerResponse = mock(BillerPayResponse.class);
@@ -308,19 +307,30 @@ class PaymentServiceTest {
 
         assertEquals("Completed", result.status());
 
-        // 40% of the 2.50 EGP service fee = 1.00 EGP
-        verify(walletService).creditCommission(
-                eq(2L),
-                eq(new BigDecimal("1.0000")),
-                anyString()
-        );
-
+        // Verify commission details were saved with the payment.
         verify(paymentRepository, atLeastOnce()).save(argThat(payment ->
                 payment.getCommissionRate() != null
                         && payment.getCommissionRate().compareTo(new BigDecimal("0.40")) == 0
                         && payment.getCommissionAmount() != null
                         && payment.getCommissionAmount().compareTo(new BigDecimal("1.0000")) == 0
         ));
+
+        // Verify the completed event contains the commission details.
+        ArgumentCaptor<OutboxEvent> captor =
+                ArgumentCaptor.forClass(OutboxEvent.class);
+
+        verify(outboxEventRepository).save(captor.capture());
+
+        OutboxEvent savedEvent = captor.getValue();
+
+        assertEquals("PAYMENT_COMPLETED", savedEvent.getEventType());
+        assertTrue(savedEvent.getPayload().contains("\"agentId\":2"));
+        assertTrue(savedEvent.getPayload().contains("\"commissionAmount\":1.0000"));
+
+        // PaymentService must not credit commission directly.
+        verify(walletService, never()).creditCommission(
+                anyLong(), any(BigDecimal.class), anyString()
+        );
     }
 
     @Test
@@ -479,11 +489,16 @@ class PaymentServiceTest {
         PaymentRequest promotionRequest = new PaymentRequest(
                 10,
                 new BigDecimal("350.00"),
-                20,
+                null,
                 Map.of()
         );
 
-        when(promotionRepository.findById(20))
+        when(promotionRepository
+                .findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
+                        eq(billerService.getBiller().getId()),
+                        any(Instant.class),
+                        any(Instant.class)
+                ))
                 .thenReturn(Optional.of(promotion));
 
         BillerPayResponse billerResponse = mock(BillerPayResponse.class);
@@ -511,126 +526,4 @@ class PaymentServiceTest {
                 payment.getFeeAmount().compareTo(BigDecimal.ZERO) == 0
         ));
     }
-
-    @Test
-    void createPayment_promotionBelongsToAnotherBiller_throwsException() {
-        stubCommonSetup();
-
-        Biller anotherBiller = new Biller();
-        anotherBiller.setId(99);
-
-        Promotion promotion = new Promotion();
-        promotion.setBiller(anotherBiller);
-        promotion.setIsEnabled(true);
-        promotion.setStartsAt(Instant.now().minusSeconds(3600));
-        promotion.setEndsAt(Instant.now().plusSeconds(3600));
-
-        PaymentRequest promotionRequest = new PaymentRequest(
-                10,
-                new BigDecimal("350.00"),
-                20,
-                Map.of()
-        );
-
-        when(promotionRepository.findById(20))
-                .thenReturn(Optional.of(promotion));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> paymentService.createPayment(
-                        IDEMPOTENCY_KEY,
-                        promotionRequest,
-                        EMAIL
-                ));
-
-        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
-        verify(billerGateway, never()).pay(any());
-    }
-
-    @Test
-    void createPayment_disabledPromotion_throwsException() {
-        stubCommonSetup();
-
-        Promotion promotion = new Promotion();
-        promotion.setBiller(billerService.getBiller());
-        promotion.setIsEnabled(false);
-        promotion.setStartsAt(Instant.now().minusSeconds(3600));
-        promotion.setEndsAt(Instant.now().plusSeconds(3600));
-
-        PaymentRequest promotionRequest = new PaymentRequest(
-                10,
-                new BigDecimal("350.00"),
-                20,
-                Map.of()
-        );
-
-        when(promotionRepository.findById(20))
-                .thenReturn(Optional.of(promotion));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> paymentService.createPayment(
-                        IDEMPOTENCY_KEY,
-                        promotionRequest,
-                        EMAIL
-                ));
-
-        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
-        verify(billerGateway, never()).pay(any());
-    }
-
-    @Test
-    void createPayment_expiredPromotion_throwsException() {
-        stubCommonSetup();
-
-        Promotion promotion = new Promotion();
-        promotion.setBiller(billerService.getBiller());
-        promotion.setIsEnabled(true);
-        promotion.setStartsAt(Instant.now().minusSeconds(7200));
-        promotion.setEndsAt(Instant.now().minusSeconds(3600));
-
-        PaymentRequest promotionRequest = new PaymentRequest(
-                10,
-                new BigDecimal("350.00"),
-                20,
-                Map.of()
-        );
-
-        when(promotionRepository.findById(20))
-                .thenReturn(Optional.of(promotion));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> paymentService.createPayment(
-                        IDEMPOTENCY_KEY,
-                        promotionRequest,
-                        EMAIL
-                ));
-
-        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
-        verify(billerGateway, never()).pay(any());
-    }
-
-    @Test
-    void createPayment_promotionNotFound_throwsException() {
-        stubCommonSetup();
-
-        PaymentRequest promotionRequest = new PaymentRequest(
-                10,
-                new BigDecimal("350.00"),
-                20,
-                Map.of()
-        );
-
-        when(promotionRepository.findById(20))
-                .thenReturn(Optional.empty());
-
-        assertThrows(ResourceNotFoundException.class,
-                () -> paymentService.createPayment(
-                        IDEMPOTENCY_KEY,
-                        promotionRequest,
-                        EMAIL
-                ));
-
-        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
-        verify(billerGateway, never()).pay(any());
-    }
-
 }

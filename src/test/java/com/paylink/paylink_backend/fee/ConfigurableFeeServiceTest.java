@@ -204,7 +204,7 @@ class ConfigurableFeeServiceTest {
                 ));
 
         assertThrows(
-                IllegalStateException.class,
+                IllegalArgumentException.class,
                 () -> feeService.calculateFee(
                         feeRule,
                         new BigDecimal("150.00")

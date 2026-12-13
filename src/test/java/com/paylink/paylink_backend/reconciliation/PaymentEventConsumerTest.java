@@ -24,7 +24,9 @@ class PaymentEventConsumerTest {
                 new BigDecimal("150.00"),
                 new BigDecimal("2.00"),
                 "REF-10",
-                Instant.now()
+                Instant.now(),
+                null,
+                null
         );
         PaymentFailedEvent failedEvent = new PaymentFailedEvent(
                 11L,

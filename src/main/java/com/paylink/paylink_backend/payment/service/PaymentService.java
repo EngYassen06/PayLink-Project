@@ -111,22 +111,13 @@ public class PaymentService {
 
         Instant now = Instant.now();
 
-        Promotion promotion = null;
-
-        if (request.promotionId() != null) {
-            promotion = promotionRepository.findById(request.promotionId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Promotion not found"));
-
-            if (!promotion.getBiller().getId().equals(service.getBiller().getId())) {
-                throw new IllegalArgumentException("Promotion does not belong to this biller");
-            }
-
-            if (!Boolean.TRUE.equals(promotion.getIsEnabled())
-                    || now.isBefore(promotion.getStartsAt())
-                    || now.isAfter(promotion.getEndsAt())) {
-                throw new IllegalArgumentException("Promotion is not currently active");
-            }
-        }
+        Promotion promotion = promotionRepository
+                .findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
+                        service.getBiller().getId(),
+                        now,
+                        now
+                )
+                .orElse(null);
 
         FeeBreakdown feeBreakdown = feeService.calculateFee(
                 service.getFeeRule(),
@@ -239,14 +230,7 @@ public class PaymentService {
                 payment.setCommissionAmount(commissionAmount);
 
                 paymentRepository.save(payment);
-
-                walletService.creditCommission(
-                        payment.getAgent().getUserId().longValue(),
-                        commissionAmount,
-                        payment.getPaymentReference()
-                );
             }
-
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
@@ -295,6 +279,7 @@ public class PaymentService {
 
     private void recordCompletedOutboxEvent(Payment payment) {
         Instant completedAt = Instant.now();
+
         PaymentCompletedEvent eventPayload = new PaymentCompletedEvent(
                 payment.getId(),
                 payment.getCustomer().getUserId().longValue(),
@@ -302,8 +287,13 @@ public class PaymentService {
                 payment.getBillAmount(),
                 payment.getFeeAmount(),
                 payment.getBillerReference(),
-                completedAt
+                completedAt,
+                payment.getAgent() != null
+                        ? payment.getAgent().getUserId().longValue()
+                        : null,
+                payment.getCommissionAmount()
         );
+
         saveOutboxEvent(payment, "PAYMENT_COMPLETED", eventPayload, completedAt);
     }
 

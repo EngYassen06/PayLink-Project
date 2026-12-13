@@ -12,6 +12,10 @@ public class PercentageFeeStrategy implements FeeCalculationStrategy {
     public BigDecimal calculate(FeeRule feeRule, BigDecimal amount) {
         BigDecimal fee = amount.multiply(feeRule.getPercentageRate());
 
-        return fee.max(feeRule.getMinFee());
+        if (feeRule.getMinFee() != null) {
+            fee = fee.max(feeRule.getMinFee());
+        }
+
+        return fee;
     }
 }
