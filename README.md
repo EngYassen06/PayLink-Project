@@ -126,6 +126,7 @@ Modules with only a `.gitkeep` are planned and not implemented yet.
 ## Documentation
 
 - [Requirements](docs/requirements.md): stakeholders, 6 non-functional requirements and the user stories (FR-1 to FR-28) with priorities
+- [Mock biller contracts](docs/mock-billers.md): ElectroCo, AquaCo, and TopUpNet API and callback contracts
 - `docs/design/` (PlantUML sources):
   - `use-case-diagram.puml`
   - `domain-class-diagram.puml`

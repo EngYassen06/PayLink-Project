@@ -17,6 +17,8 @@ services:
       timeout: 5s
       retries: 10
     command: --log-bin-trust-function-creators=1
+    networks:
+      - paylink-net
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
@@ -32,6 +34,32 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      - paylink-net
+
+  electroco:
+    build: ./mocks/electroco
+    container_name: paylink-electroco
+    ports:
+      - "9001:9001"
+    networks:
+      - paylink-net
+
+  aquaco:
+      build: ./mocks/AquaCo
+      container_name: paylink-aquaco
+      ports:
+        - "9002:9002"
+      networks:
+        - paylink-net
+
+  topupnet:
+      build: ./mocks/toUpNet
+      container_name: paylink-topupnet
+      ports:
+        - "9003:9003"
+      networks:
+        - paylink-net
 
   app:
     build: .
@@ -51,6 +79,18 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      electroco:
+        condition: service_started
+      aquaco:
+        condition: service_started
+      topupnet:
+        condition: service_started
+    networks:
+      - paylink-net
 
 volumes:
   mysql_data:
+
+networks:
+  paylink-net:
+    driver: bridge
