@@ -11,7 +11,7 @@ public class MockBillerGateway implements BillerGateway {
     }
 
     @Override
-    public BillerPayResponse checkStatus(String billerCode, Long paymentId) {
+    public BillerPayResponse queryStatus(String billerCode, String paymentReference) {
         return null;
     }
 }
