@@ -12,6 +12,9 @@ public class SoapRequestBody {
     @JacksonXmlProperty(localName = "PayWaterBillRequest")
     private PayWaterBillRequest payWaterBillRequest;
 
+    @JacksonXmlProperty(localName = "GetPaymentStatusRequest")
+    private GetPaymentStatusRequest getPaymentStatusRequest;
+
     @JacksonXmlProperty(localName = "GetSettlementRequest")
     private GetSettlementRequest getSettlementRequest;
 
@@ -26,6 +29,9 @@ public class SoapRequestBody {
 
     public PayWaterBillRequest getPayWaterBillRequest() { return payWaterBillRequest; }
     public void setPayWaterBillRequest(PayWaterBillRequest r) { this.payWaterBillRequest = r; }
+
+    public GetPaymentStatusRequest getGetPaymentStatusRequest() { return getPaymentStatusRequest; }
+    public void setGetPaymentStatusRequest(GetPaymentStatusRequest r) { this.getPaymentStatusRequest = r; }
 
     public GetSettlementRequest getGetSettlementRequest() { return getSettlementRequest; }
     public void setGetSettlementRequest(GetSettlementRequest r) { this.getSettlementRequest = r; }
@@ -53,6 +59,12 @@ public class SoapRequestBody {
         public void setPaymentRef(String paymentRef) { this.paymentRef = paymentRef; }
         public BigDecimal getAmount() { return amount; }
         public void setAmount(BigDecimal amount) { this.amount = amount; }
+    }
+
+    public static class GetPaymentStatusRequest {
+        private String paymentRef;
+        public String getPaymentRef() { return paymentRef; }
+        public void setPaymentRef(String paymentRef) { this.paymentRef = paymentRef; }
     }
 
     public static class GetSettlementRequest {}

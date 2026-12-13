@@ -28,7 +28,7 @@ public class TopUpAsyncWorker {
     @Async
     public void executeTopUpAndCallback(TopUpTransaction tx) {
         try {
-            long delay = Math.max(1500, simulationConfig.getDelayMs());
+            long delay = simulationConfig.getDelayMs();
             Thread.sleep(delay);
 
             if (simulationConfig.getFailureMode() == FailureMode.ALWAYS_FAIL) {
@@ -39,16 +39,18 @@ public class TopUpAsyncWorker {
             }
             tx.setCompletedAt(Instant.now());
 
+            String callbackStatus = tx.getStatus() == TopUpStatus.SUCCESS ? "success" : "failed";
             TopUpCallbackPayload payload = new TopUpCallbackPayload(
                     tx.getPaymentRef(),
                     tx.getPhoneNumber(),
                     tx.getOperator(),
                     tx.getAmount(),
                     "EGP",
-                    tx.getStatus().name(),
+                    callbackStatus,
                     tx.getFailureReason(),
                     tx.getCompletedAt()
             );
+            tx.setCallbackPayload(payload);
 
             restClient.post()
                     .uri(tx.getCallbackUrl())

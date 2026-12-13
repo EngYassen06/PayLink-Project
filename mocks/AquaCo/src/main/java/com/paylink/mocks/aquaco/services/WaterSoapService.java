@@ -61,6 +61,9 @@ public class WaterSoapService {
         if (body.getPayWaterBillRequest() != null) {
             return handlePayment(body.getPayWaterBillRequest());
         }
+        if (body.getGetPaymentStatusRequest() != null) {
+            return handlePaymentStatus(body.getGetPaymentStatusRequest());
+        }
 
         return fault(HttpStatus.BAD_REQUEST, "soap:Client", "Unsupported SOAP operation");
     }
@@ -87,7 +90,8 @@ public class WaterSoapService {
                         "EGP",
                         b.getBillingPeriod(),
                         b.getDueDate().toString(),
-                        b.getStatus().name()
+                        b.getStatus().name(),
+                        b.getPaymentRef()
                 )
         )));
     }
@@ -99,7 +103,16 @@ public class WaterSoapService {
             return fault(HttpStatus.BAD_REQUEST, "soap:Client", "billId, paymentRef, and amount are required");
         }
 
-        Optional<WaterBill> opt = repository.findByBillId(req.getBillId().trim());
+        String billId = req.getBillId().trim();
+        String paymentRef = req.getPaymentRef().trim();
+
+        Optional<WaterBill> paymentRefOwner = repository.findByPaymentRef(paymentRef);
+        if (paymentRefOwner.isPresent() && !paymentRefOwner.get().getBillId().equals(billId)) {
+            return fault(HttpStatus.CONFLICT, "soap:Client",
+                    "paymentRef is already used by a different bill");
+        }
+
+        Optional<WaterBill> opt = repository.findByBillId(billId);
         if (opt.isEmpty()) {
             return fault(HttpStatus.NOT_FOUND, "soap:Client", "Water bill not found: " + req.getBillId());
         }
@@ -108,6 +121,7 @@ public class WaterSoapService {
         synchronized (bill) {
             if (bill.getStatus() == WaterBillStatus.PAID) {
                 if (req.getPaymentRef().trim().equals(bill.getPaymentRef())) {
+                    repository.save(bill);
                     return okPayment(bill, "Bill already paid (idempotent response)");
                 }
                 return fault(HttpStatus.CONFLICT, "soap:Client", "Bill already paid with a different paymentRef");
@@ -126,11 +140,35 @@ public class WaterSoapService {
             }
 
             bill.setStatus(WaterBillStatus.PAID);
-            bill.setPaymentRef(req.getPaymentRef().trim());
+            bill.setPaymentRef(paymentRef);
             bill.setPaidAt(Instant.now());
+            repository.save(bill);
 
             return okPayment(bill, "Water bill paid successfully");
         }
+    }
+
+    private ResponseEntity<SoapEnvelopeResponse> handlePaymentStatus(SoapRequestBody.GetPaymentStatusRequest req) {
+        if (req.getPaymentRef() == null || req.getPaymentRef().isBlank()) {
+            return fault(HttpStatus.BAD_REQUEST, "soap:Client", "paymentRef is required");
+        }
+
+        Optional<WaterBill> opt = repository.findByPaymentRef(req.getPaymentRef().trim());
+        if (opt.isEmpty()) {
+            return fault(HttpStatus.NOT_FOUND, "soap:Client",
+                    "No payment found for paymentRef: " + req.getPaymentRef());
+        }
+
+        WaterBill bill = opt.get();
+        return ResponseEntity.ok(new SoapEnvelopeResponse(SoapResponseBody.ofPaymentStatus(
+                new SoapResponseBody.GetPaymentStatusResponse(
+                        bill.getPaymentRef(),
+                        bill.getBillId(),
+                        bill.getStatus().name(),
+                        bill.getAmount(),
+                        bill.getPaidAt() != null ? bill.getPaidAt().toString() : null
+                )
+        )));
     }
 
     private ResponseEntity<SoapEnvelopeResponse> handleSettlement() {

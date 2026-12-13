@@ -15,11 +15,13 @@ public class WaterBillRepository {
 
     private final ConcurrentHashMap<String, WaterBill> byBillId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, WaterBill> byAccountNumber = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, WaterBill> byPaymentRef = new ConcurrentHashMap<>();
 
     @PostConstruct
     public void seed() {
         byBillId.clear();
         byAccountNumber.clear();
+        byPaymentRef.clear();
 
         save(new WaterBill("AQ-BILL-001", "WTR-1001", "Ahmed Hassan", "12 Nile St, Giza", 24.5, new BigDecimal("145.50"), "2026-11", LocalDate.of(2026, 12, 25)));
         save(new WaterBill("AQ-BILL-002", "WTR-1002", "Sara Mahmoud", "45 Heliopolis, Cairo", 18.0, new BigDecimal("98.00"), "2026-11", LocalDate.of(2026, 12, 25)));
@@ -29,6 +31,9 @@ public class WaterBillRepository {
     public void save(WaterBill bill) {
         byBillId.put(bill.getBillId(), bill);
         byAccountNumber.put(bill.getAccountNumber(), bill);
+        if (bill.getPaymentRef() != null && !bill.getPaymentRef().isBlank()) {
+            byPaymentRef.put(bill.getPaymentRef(), bill);
+        }
     }
 
     public Optional<WaterBill> findByAccountNumber(String accountNumber) {
@@ -37,6 +42,10 @@ public class WaterBillRepository {
 
     public Optional<WaterBill> findByBillId(String billId) {
         return Optional.ofNullable(byBillId.get(billId));
+    }
+
+    public Optional<WaterBill> findByPaymentRef(String paymentRef) {
+        return Optional.ofNullable(byPaymentRef.get(paymentRef));
     }
 
     public Collection<WaterBill> findAll() {

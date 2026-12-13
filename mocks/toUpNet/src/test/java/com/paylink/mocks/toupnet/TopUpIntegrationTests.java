@@ -16,6 +16,11 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -96,5 +101,62 @@ class TopUpIntegrationTests {
         TopUpResponse status = client.get().uri("/api/v1/topups/PL-TOP-300").retrieve().body(TopUpResponse.class);
         assertNotNull(status);
         assertEquals("FAILED", status.status());
+    }
+
+    @Test
+    void testCallbackReplayDeliversIdenticalPayloadWithoutChangingTransaction() throws Exception {
+        simulationConfig.setDelayMs(0L);
+
+        List<String> receivedBodies = new ArrayList<>();
+        HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/api/callbacks/topup", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            synchronized (receivedBodies) {
+                receivedBodies.add(new String(body, StandardCharsets.UTF_8));
+            }
+            exchange.sendResponseHeaders(200, 0);
+            exchange.close();
+        });
+        receiver.start();
+
+        String callbackUrl = "http://127.0.0.1:" + receiver.getAddress().getPort() + "/api/callbacks/topup";
+        TopUpRequest req = new TopUpRequest(
+                "PL-TOP-REPLAY",
+                "01012345678",
+                new BigDecimal("50.00"),
+                callbackUrl
+        );
+        client.post().uri("/api/v1/topups").body(req).retrieve().toBodilessEntity();
+
+        TopUpResponse completed = null;
+        for (int i = 0; i < 50 && (completed == null || !"SUCCESS".equals(completed.status())); i++) {
+            Thread.sleep(20);
+            completed = client.get().uri("/api/v1/topups/PL-TOP-REPLAY")
+                    .retrieve().body(TopUpResponse.class);
+        }
+        assertEquals("SUCCESS", completed.status());
+
+        var txBefore = topUpRepository.findByPaymentRef("PL-TOP-REPLAY").orElseThrow();
+        var statusBefore = txBefore.getStatus();
+        var completedAtBefore = txBefore.getCompletedAt();
+        var callbackPayloadBefore = txBefore.getCallbackPayload();
+        assertEquals(1, receivedBodies.size());
+
+        client.post()
+                .uri("/api/v1/topups/PL-TOP-REPLAY/callback")
+                .retrieve()
+                .toBodilessEntity();
+
+        for (int i = 0; i < 50 && receivedBodies.size() < 2; i++) {
+            Thread.sleep(20);
+        }
+        assertEquals(2, receivedBodies.size());
+        assertEquals(receivedBodies.get(0), receivedBodies.get(1));
+
+        var txAfter = topUpRepository.findByPaymentRef("PL-TOP-REPLAY").orElseThrow();
+        assertEquals(statusBefore, txAfter.getStatus());
+        assertEquals(completedAtBefore, txAfter.getCompletedAt());
+        assertEquals(callbackPayloadBefore, txAfter.getCallbackPayload());
+        receiver.stop(0);
     }
 }

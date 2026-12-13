@@ -7,6 +7,8 @@ import com.paylink.mocks.toupnet.dtos.TopUpResponse;
 import com.paylink.mocks.toupnet.models.TopUpTransaction;
 import com.paylink.mocks.toupnet.repositories.TopUpRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.http.MediaType;
+import org.springframework.web.client.RestClient;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -15,6 +17,7 @@ public class TopUpService {
 
     private final TopUpRepository topUpRepository;
     private final TopUpAsyncWorker asyncWorker;
+    private final RestClient restClient = RestClient.create();
 
     public TopUpService(TopUpRepository topUpRepository, TopUpAsyncWorker asyncWorker) {
         this.topUpRepository = topUpRepository;
@@ -49,6 +52,25 @@ public class TopUpService {
         TopUpTransaction tx = topUpRepository.findByPaymentRef(paymentRef)
                 .orElseThrow(() -> new ResourceNotFoundException("Top-up transaction not found for paymentRef: " + paymentRef));
         return toResponse(tx);
+    }
+
+    public void replayCallback(String paymentRef) {
+        TopUpTransaction tx = topUpRepository.findByPaymentRef(paymentRef)
+                .orElseThrow(() -> new ResourceNotFoundException("Top-up transaction not found for paymentRef: " + paymentRef));
+        if (tx.getCallbackUrl() == null || tx.getCallbackUrl().isBlank()) {
+            throw new ConflictException("Transaction has no callbackUrl");
+        }
+        if (tx.getStatus() == com.paylink.mocks.toupnet.models.enums.TopUpStatus.PENDING
+                || tx.getCallbackPayload() == null) {
+            throw new ConflictException("Transaction has no final callback result to replay");
+        }
+
+        restClient.post()
+                .uri(tx.getCallbackUrl())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(tx.getCallbackPayload())
+                .retrieve()
+                .toBodilessEntity();
     }
 
     private String detectOperator(String phone) {

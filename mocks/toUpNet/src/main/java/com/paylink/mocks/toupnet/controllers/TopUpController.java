@@ -28,4 +28,10 @@ public class TopUpController {
     public ResponseEntity<TopUpResponse> getStatus(@PathVariable String paymentRef) {
         return ResponseEntity.ok(topUpService.getTopUpStatus(paymentRef));
     }
+
+    @PostMapping("/{paymentRef}/callback")
+    public ResponseEntity<Void> replayCallback(@PathVariable String paymentRef) {
+        topUpService.replayCallback(paymentRef);
+        return ResponseEntity.accepted().build();
+    }
 }

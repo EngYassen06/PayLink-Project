@@ -1,5 +1,6 @@
 package com.paylink.mocks.toupnet.models;
 
+import com.paylink.mocks.toupnet.dtos.TopUpCallbackPayload;
 import com.paylink.mocks.toupnet.models.enums.TopUpStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -16,6 +17,7 @@ public class TopUpTransaction {
     private volatile String failureReason;
     private final Instant createdAt;
     private volatile Instant completedAt;
+    private volatile TopUpCallbackPayload callbackPayload;
 
     public TopUpTransaction(String paymentRef, String phoneNumber, String operator, BigDecimal amount, String callbackUrl) {
         this.paymentRef = paymentRef;
@@ -47,4 +49,7 @@ public class TopUpTransaction {
 
     public Instant getCompletedAt() { return completedAt; }
     public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
+
+    public TopUpCallbackPayload getCallbackPayload() { return callbackPayload; }
+    public void setCallbackPayload(TopUpCallbackPayload callbackPayload) { this.callbackPayload = callbackPayload; }
 }

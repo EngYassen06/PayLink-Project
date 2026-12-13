@@ -15,6 +15,9 @@ public class SoapResponseBody {
     @JacksonXmlProperty(localName = "PayWaterBillResponse")
     private PayWaterBillResponse payWaterBillResponse;
 
+    @JacksonXmlProperty(localName = "GetPaymentStatusResponse")
+    private GetPaymentStatusResponse getPaymentStatusResponse;
+
     @JacksonXmlProperty(localName = "GetSettlementResponse")
     private GetSettlementResponse getSettlementResponse;
 
@@ -36,6 +39,12 @@ public class SoapResponseBody {
     public static SoapResponseBody ofPayment(PayWaterBillResponse r) {
         SoapResponseBody b = new SoapResponseBody();
         b.payWaterBillResponse = r;
+        return b;
+    }
+
+    public static SoapResponseBody ofPaymentStatus(GetPaymentStatusResponse r) {
+        SoapResponseBody b = new SoapResponseBody();
+        b.getPaymentStatusResponse = r;
         return b;
     }
 
@@ -65,6 +74,7 @@ public class SoapResponseBody {
 
     public GetWaterBillResponse getGetWaterBillResponse() { return getWaterBillResponse; }
     public PayWaterBillResponse getPayWaterBillResponse() { return payWaterBillResponse; }
+    public GetPaymentStatusResponse getGetPaymentStatusResponse() { return getPaymentStatusResponse; }
     public GetSettlementResponse getGetSettlementResponse() { return getSettlementResponse; }
     public UpdateAdminConfigResponse getUpdateAdminConfigResponse() { return updateAdminConfigResponse; }
     public HealthCheckResponse getHealthCheckResponse() { return healthCheckResponse; }
@@ -80,7 +90,8 @@ public class SoapResponseBody {
             String currency,
             String billingPeriod,
             String dueDate,
-            String status
+            String status,
+            String paymentRef
     ) {}
 
     public record PayWaterBillResponse(
@@ -92,6 +103,14 @@ public class SoapResponseBody {
             String status,
             String paidAt,
             String message
+    ) {}
+
+    public record GetPaymentStatusResponse(
+            String paymentRef,
+            String billId,
+            String status,
+            BigDecimal amount,
+            String paidAt
     ) {}
 
     public record GetSettlementResponse(
