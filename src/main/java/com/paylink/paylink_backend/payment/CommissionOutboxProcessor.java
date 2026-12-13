@@ -1,6 +1,5 @@
 package com.paylink.paylink_backend.payment;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
@@ -10,6 +9,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -22,15 +23,15 @@ public class CommissionOutboxProcessor {
 
     private final OutboxEventRepository outboxEventRepository;
     private final WalletService walletService;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public CommissionOutboxProcessor(
             OutboxEventRepository outboxEventRepository,
             WalletService walletService,
-            ObjectMapper objectMapper) {
+            JsonMapper jsonMapper) {
         this.outboxEventRepository = outboxEventRepository;
         this.walletService = walletService;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
     }
 
     @Scheduled(fixedDelay = 5000)
@@ -43,7 +44,7 @@ public class CommissionOutboxProcessor {
         for (OutboxEvent event : events) {
             try {
                 PaymentCompletedEvent payload =
-                        objectMapper.readValue(
+                        jsonMapper.readValue(
                                 event.getPayload(),
                                 PaymentCompletedEvent.class);
 

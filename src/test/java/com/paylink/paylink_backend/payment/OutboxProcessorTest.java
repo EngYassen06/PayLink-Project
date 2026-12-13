@@ -1,6 +1,5 @@
 package com.paylink.paylink_backend.payment;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
@@ -13,6 +12,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -31,17 +32,16 @@ class CommissionOutboxProcessorTest {
     private WalletService walletService;
 
     private CommissionOutboxProcessor processor;
-    private ObjectMapper objectMapper;
+    private JsonMapper jsonMapper;
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper()
-                .findAndRegisterModules();
+        jsonMapper = JsonMapper.builder().build();
 
         processor = new CommissionOutboxProcessor(
                 outboxEventRepository,
                 walletService,
-                objectMapper
+                jsonMapper
         );
     }
 
@@ -68,7 +68,7 @@ class CommissionOutboxProcessorTest {
         event.setPayment(payment);
         event.setEventType("PAYMENT_COMPLETED");
         event.setStatus("PENDING");
-        event.setPayload(objectMapper.writeValueAsString(payload));
+        event.setPayload(jsonMapper.writeValueAsString(payload));
 
         when(outboxEventRepository.findByEventTypeAndStatus(
                 "PAYMENT_COMPLETED", "PENDING"
@@ -109,7 +109,7 @@ class CommissionOutboxProcessorTest {
         event.setPayment(payment);
         event.setEventType("PAYMENT_COMPLETED");
         event.setStatus("PENDING");
-        event.setPayload(objectMapper.writeValueAsString(payload));
+        event.setPayload(jsonMapper.writeValueAsString(payload));
 
         when(outboxEventRepository.findByEventTypeAndStatus(
                 "PAYMENT_COMPLETED", "PENDING"
@@ -148,7 +148,7 @@ class CommissionOutboxProcessorTest {
         event.setPayment(payment);
         event.setEventType("PAYMENT_COMPLETED");
         event.setStatus("PENDING");
-        event.setPayload(objectMapper.writeValueAsString(payload));
+        event.setPayload(jsonMapper.writeValueAsString(payload));
 
         when(outboxEventRepository.findByEventTypeAndStatus(
                 "PAYMENT_COMPLETED", "PENDING"
