@@ -13,6 +13,7 @@ import com.paylink.paylink_backend.notification.provider.NotificationMessage;
 import com.paylink.paylink_backend.notification.provider.NotificationSender;
 import com.paylink.paylink_backend.notification.repository.NotificationAttemptRepository;
 import com.paylink.paylink_backend.notification.repository.NotificationRepository;
+import com.paylink.paylink_backend.notification.service.NotificationTemplateService.RenderedTemplate;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +38,7 @@ public class NotificationService {
     private final NotificationAttemptRepository notificationAttemptRepository;
     private final UserRepository userRepository;
     private final PaymentRepository paymentRepository;
+    private final NotificationTemplateService templateService;
     private final List<NotificationSender> senders;
     private final int maxAttempts;
 
@@ -45,12 +47,14 @@ public class NotificationService {
             NotificationAttemptRepository notificationAttemptRepository,
             UserRepository userRepository,
             PaymentRepository paymentRepository,
+            NotificationTemplateService templateService,
             List<NotificationSender> senders,
             @Value("${notification.retry.max-attempts:3}") int maxAttempts) {
         this.notificationRepository = notificationRepository;
         this.notificationAttemptRepository = notificationAttemptRepository;
         this.userRepository = userRepository;
         this.paymentRepository = paymentRepository;
+        this.templateService = templateService;
         this.senders = senders;
         this.maxAttempts = Math.max(1, maxAttempts);
     }
@@ -61,27 +65,17 @@ public class NotificationService {
             return;
         }
 
-        Optional<User> userOpt = userRepository.findById(Math.toIntExact(event.userId()));
-        Optional<Payment> paymentOpt = paymentRepository.findById(event.paymentId());
-        if (userOpt.isEmpty() || paymentOpt.isEmpty()) {
-            log.warn("Skipping completion notification; missing user={} or payment={}",
-                    event.userId(), event.paymentId());
+        Optional<NotificationContext> contextOpt =
+                resolveContext(event.userId(), event.paymentId(), EVENT_PAYMENT_COMPLETED);
+        if (contextOpt.isEmpty()) {
             return;
         }
 
-        User user = userOpt.get();
-        Payment payment = paymentOpt.get();
-        String subject = "PayLink Payment Completed";
-        String body = String.format(
-                "Your payment %s of %s EGP to %s succeeded (fee: %s EGP, ref: %s).",
-                payment.getPaymentReference(),
-                event.amount(),
-                event.billerCode(),
-                event.fee(),
-                event.billerReference()
-        );
-
-        dispatchAllChannels(user, payment, EVENT_PAYMENT_COMPLETED, subject, body);
+        NotificationContext context = contextOpt.get();
+        RenderedTemplate template = templateService.renderPaymentCompleted(
+                context.user(), context.payment(), event);
+        dispatchAllChannels(
+                context.user(), context.payment(), EVENT_PAYMENT_COMPLETED, template);
     }
 
     public void handlePaymentFailed(PaymentFailedEvent event) {
@@ -90,41 +84,45 @@ public class NotificationService {
             return;
         }
 
-        Optional<User> userOpt = userRepository.findById(Math.toIntExact(event.userId()));
-        Optional<Payment> paymentOpt = paymentRepository.findById(event.paymentId());
-        if (userOpt.isEmpty() || paymentOpt.isEmpty()) {
-            log.warn("Skipping failure notification; missing user={} or payment={}",
-                    event.userId(), event.paymentId());
+        Optional<NotificationContext> contextOpt =
+                resolveContext(event.userId(), event.paymentId(), EVENT_PAYMENT_FAILED);
+        if (contextOpt.isEmpty()) {
             return;
         }
 
-        User user = userOpt.get();
-        Payment payment = paymentOpt.get();
-        String subject = "PayLink Payment Failed";
-        String body = String.format(
-                "Your payment %s of %s EGP to %s failed. Reason: %s.",
-                payment.getPaymentReference(),
-                event.amount(),
-                event.billerCode(),
-                event.reason()
-        );
+        NotificationContext context = contextOpt.get();
+        RenderedTemplate template = templateService.renderPaymentFailed(
+                context.user(), context.payment(), event);
+        dispatchAllChannels(
+                context.user(), context.payment(), EVENT_PAYMENT_FAILED, template);
+    }
 
-        dispatchAllChannels(user, payment, EVENT_PAYMENT_FAILED, subject, body);
+    private Optional<NotificationContext> resolveContext(
+            Long userId,
+            Long paymentId,
+            String eventType) {
+        Optional<User> userOpt = userRepository.findById(Math.toIntExact(userId));
+        Optional<Payment> paymentOpt = paymentRepository.findById(paymentId);
+        if (userOpt.isEmpty() || paymentOpt.isEmpty()) {
+            log.warn("Skipping {} notification; missing user={} or payment={}",
+                    eventType, userId, paymentId);
+            return Optional.empty();
+        }
+        return Optional.of(new NotificationContext(userOpt.get(), paymentOpt.get()));
     }
 
     private void dispatchAllChannels(
             User user,
             Payment payment,
             String eventType,
-            String subject,
-            String body) {
+            RenderedTemplate template) {
         NotificationMessage message = new NotificationMessage(
                 user.getUserId(),
                 user.getPhone(),
                 user.getEmail(),
                 eventType,
-                subject,
-                body
+                template.subject(),
+                template.body()
         );
 
         for (NotificationSender sender : senders) {
@@ -207,5 +205,8 @@ public class NotificationService {
             return value;
         }
         return value.substring(0, MAX_ERROR_DETAIL_LENGTH);
+    }
+
+    private record NotificationContext(User user, Payment payment) {
     }
 }

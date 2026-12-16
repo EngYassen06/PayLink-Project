@@ -15,6 +15,7 @@ import com.paylink.paylink_backend.notification.provider.NotificationSender;
 import com.paylink.paylink_backend.notification.repository.NotificationAttemptRepository;
 import com.paylink.paylink_backend.notification.repository.NotificationRepository;
 import com.paylink.paylink_backend.notification.service.NotificationService;
+import com.paylink.paylink_backend.notification.service.NotificationTemplateService;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import static org.mockito.Mockito.lenient;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -71,15 +73,16 @@ class NotificationServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(smsSender.channel()).thenReturn(NotificationChannel.SMS);
-        when(pushSender.channel()).thenReturn(NotificationChannel.PUSH);
-        when(emailSender.channel()).thenReturn(NotificationChannel.EMAIL);
+        lenient().when(smsSender.channel()).thenReturn(NotificationChannel.SMS);
+        lenient().when(pushSender.channel()).thenReturn(NotificationChannel.PUSH);
+        lenient().when(emailSender.channel()).thenReturn(NotificationChannel.EMAIL);
 
         notificationService = new NotificationService(
                 notificationRepository,
                 attemptRepository,
                 userRepository,
                 paymentRepository,
+                new NotificationTemplateService(),
                 List.of(smsSender, pushSender, emailSender),
                 3
         );
@@ -290,5 +293,55 @@ class NotificationServiceTest {
         verify(smsSender, never()).send(any(NotificationMessage.class));
         verify(pushSender, times(1)).send(any(NotificationMessage.class));
         verify(emailSender, times(1)).send(any(NotificationMessage.class));
+    }
+    @Test
+    void missingUserOrPayment_skipsDispatchWithoutThrowing() {
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
+                999L, 99L, "ELECTRO", new BigDecimal("100.00"),
+                new BigDecimal("2.50"), "REF-999", Instant.now(), null, null
+        );
+
+        when(userRepository.findById(99)).thenReturn(Optional.empty());
+        when(paymentRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertDoesNotThrow(() -> notificationService.handlePaymentCompleted(event));
+
+        verify(smsSender, never()).send(any(NotificationMessage.class));
+        verify(pushSender, never()).send(any(NotificationMessage.class));
+        verify(emailSender, never()).send(any(NotificationMessage.class));
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
+    void longErrorMessage_isTruncatedToColumnLimit() {
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
+                100L, 1L, "ELECTRO", new BigDecimal("350.00"),
+                new BigDecimal("2.50"), "BILLER-REF-LONG", Instant.now(), null, null
+        );
+        String longError = "E".repeat(700);
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(customer));
+        when(paymentRepository.findById(100L)).thenReturn(Optional.of(completedPayment));
+        when(notificationRepository.findByPaymentIdAndUserUserIdAndEventTypeAndChannel(
+                any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(notificationRepository.save(any(Notification.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.save(any(NotificationAttempt.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        doThrow(new NotificationDeliveryException(longError))
+                .when(smsSender).send(any(NotificationMessage.class));
+
+        notificationService.handlePaymentCompleted(event);
+
+        ArgumentCaptor<NotificationAttempt> attemptCaptor =
+                ArgumentCaptor.forClass(NotificationAttempt.class);
+        verify(attemptRepository, times(5)).save(attemptCaptor.capture());
+
+        List<NotificationAttempt> smsAttempts = attemptCaptor.getAllValues().stream()
+                .filter(a -> a.getNotification().getChannel() == NotificationChannel.SMS)
+                .toList();
+        assertEquals(3, smsAttempts.size());
+        assertTrue(smsAttempts.stream().allMatch(a -> a.getErrorDetail().length() == 500));
     }
 }
