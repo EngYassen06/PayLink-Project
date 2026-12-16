@@ -23,6 +23,9 @@ public class RabbitMqConfig {
     public static final String NOTIFICATION_PAYMENT_QUEUE = "notification.payment.queue";
     public static final String NOTIFICATION_PAYMENT_DLQ = "notification.payment.dlq";
 
+    public static final String COMMISSION_PAYMENT_QUEUE = "commission.payment.queue";
+    public static final String COMMISSION_PAYMENT_DLQ = "commission.payment.dlq";
+
     public static final String PAYMENT_COMPLETED_ROUTING_KEY = "payment.completed";
     public static final String PAYMENT_FAILED_ROUTING_KEY = "payment.failed";
 
@@ -60,6 +63,19 @@ public class RabbitMqConfig {
     @Bean
     public Queue notificationPaymentDeadLetterQueue() {
         return QueueBuilder.durable(NOTIFICATION_PAYMENT_DLQ).build();
+    }
+
+    @Bean
+    public Queue commissionPaymentQueue() {
+        return QueueBuilder.durable(COMMISSION_PAYMENT_QUEUE)
+                .deadLetterExchange(PAYLINK_EVENTS_DLX)
+                .deadLetterRoutingKey(COMMISSION_PAYMENT_DLQ)
+                .build();
+    }
+
+    @Bean
+    public Queue commissionPaymentDeadLetterQueue() {
+        return QueueBuilder.durable(COMMISSION_PAYMENT_DLQ).build();
     }
 
     @Bean
@@ -114,6 +130,24 @@ public class RabbitMqConfig {
         return BindingBuilder.bind(notificationPaymentDeadLetterQueue)
                 .to(paylinkEventsDeadLetterExchange)
                 .with(NOTIFICATION_PAYMENT_DLQ);
+    }
+
+    @Bean
+    public Binding commissionPaymentCompletedBinding(
+            Queue commissionPaymentQueue,
+            TopicExchange paylinkEventsExchange) {
+        return BindingBuilder.bind(commissionPaymentQueue)
+                .to(paylinkEventsExchange)
+                .with(PAYMENT_COMPLETED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding commissionPaymentDlqBinding(
+            Queue commissionPaymentDeadLetterQueue,
+            DirectExchange paylinkEventsDeadLetterExchange) {
+        return BindingBuilder.bind(commissionPaymentDeadLetterQueue)
+                .to(paylinkEventsDeadLetterExchange)
+                .with(COMMISSION_PAYMENT_DLQ);
     }
 
     @Bean
