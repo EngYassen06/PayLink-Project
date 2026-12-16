@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest(properties = "payment.retry.poll-ms=3600000")
-class UnknownPaymentRetryIT {
+class UnknownPaymentRetryIntegrationTest {
 
     @Autowired
     private AuthService authService;

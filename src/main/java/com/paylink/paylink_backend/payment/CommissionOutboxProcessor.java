@@ -1,14 +1,14 @@
 package com.paylink.paylink_backend.payment;
 
+import com.paylink.paylink_backend.common.RabbitMqConfig;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.wallet.WalletService;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.EventListener;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -29,7 +29,7 @@ public class CommissionOutboxProcessor {
         this.walletService = walletService;
     }
 
-    @EventListener
+    @RabbitListener(queues = RabbitMqConfig.COMMISSION_PAYMENT_QUEUE)
     public void onPaymentCompleted(PaymentCompletedEvent event) {
         if (event == null
                 || event.paymentId() == null

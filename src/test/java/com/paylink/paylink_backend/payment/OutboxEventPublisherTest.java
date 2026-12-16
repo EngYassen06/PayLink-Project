@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.payment;
 
+import com.paylink.paylink_backend.common.RabbitMqConfig;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
@@ -10,7 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.amqp.AmqpException;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -29,7 +31,7 @@ class OutboxEventPublisherTest {
     private OutboxEventRepository outboxEventRepository;
 
     @Mock
-    private ApplicationEventPublisher eventPublisher;
+    private RabbitTemplate rabbitTemplate;
 
     private ObjectMapper objectMapper;
     private OutboxEventPublisher outboxEventPublisher;
@@ -37,11 +39,11 @@ class OutboxEventPublisherTest {
     @BeforeEach
     void setUp() {
         objectMapper = JsonMapper.builder().build();
-        outboxEventPublisher = new OutboxEventPublisher(outboxEventRepository, eventPublisher, objectMapper);
+        outboxEventPublisher = new OutboxEventPublisher(outboxEventRepository, rabbitTemplate, objectMapper);
     }
 
     @Test
-    void publish_whenPendingCompletedEvent_publishesAndMarksPublished() {
+    void publish_whenPendingCompletedEvent_publishesToRabbitMqAndMarksPublished() {
         PaymentCompletedEvent payload = new PaymentCompletedEvent(
                 1L,
                 100L,
@@ -58,14 +60,18 @@ class OutboxEventPublisherTest {
 
         outboxEventPublisher.publish(10L);
 
-        verify(eventPublisher).publishEvent(payload);
+        verify(rabbitTemplate).convertAndSend(
+                RabbitMqConfig.PAYLINK_EVENTS_EXCHANGE,
+                RabbitMqConfig.PAYMENT_COMPLETED_ROUTING_KEY,
+                payload
+        );
         assertEquals("PUBLISHED", row.getStatus());
         assertNotNull(row.getPublishedAt());
         verify(outboxEventRepository).save(row);
     }
 
     @Test
-    void publish_whenPendingFailedEvent_publishesAndMarksPublished() {
+    void publish_whenPendingFailedEvent_publishesToRabbitMqAndMarksPublished() {
         PaymentFailedEvent payload = new PaymentFailedEvent(
                 2L, 101L, "ELECTROCO", new BigDecimal("50.00"), "BILLER_REFUSED", Instant.now()
         );
@@ -74,7 +80,11 @@ class OutboxEventPublisherTest {
 
         outboxEventPublisher.publish(11L);
 
-        verify(eventPublisher).publishEvent(payload);
+        verify(rabbitTemplate).convertAndSend(
+                RabbitMqConfig.PAYLINK_EVENTS_EXCHANGE,
+                RabbitMqConfig.PAYMENT_FAILED_ROUTING_KEY,
+                payload
+        );
         assertEquals("PUBLISHED", row.getStatus());
         assertNotNull(row.getPublishedAt());
         verify(outboxEventRepository).save(row);
@@ -87,7 +97,7 @@ class OutboxEventPublisherTest {
 
         outboxEventPublisher.publish(12L);
 
-        verifyNoInteractions(eventPublisher);
+        verifyNoInteractions(rabbitTemplate);
         verify(outboxEventRepository, never()).save(any());
     }
 
@@ -100,20 +110,26 @@ class OutboxEventPublisherTest {
 
         assertEquals("PENDING", row.getStatus());
         assertNull(row.getPublishedAt());
-        verifyNoInteractions(eventPublisher);
+        verifyNoInteractions(rabbitTemplate);
         verify(outboxEventRepository, never()).save(any());
     }
 
     @Test
-    void publish_whenListenerThrows_propagatesAndLeavesPending() {
+    void publish_whenBrokerThrows_propagatesAndLeavesPending() {
         PaymentFailedEvent payload = new PaymentFailedEvent(
                 4L, 103L, "ELECTROCO", new BigDecimal("75.00"), "TIMEOUT", Instant.now()
         );
         OutboxEvent row = buildEvent(14L, "PAYMENT_FAILED", "PENDING", objectMapper.writeValueAsString(payload));
         when(outboxEventRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(row));
-        doThrow(new RuntimeException("Notification listener failed")).when(eventPublisher).publishEvent(any());
+        doThrow(new AmqpException("Broker unavailable"))
+                .when(rabbitTemplate)
+                .convertAndSend(
+                        RabbitMqConfig.PAYLINK_EVENTS_EXCHANGE,
+                        RabbitMqConfig.PAYMENT_FAILED_ROUTING_KEY,
+                        payload
+                );
 
-        assertThrows(RuntimeException.class, () -> outboxEventPublisher.publish(14L));
+        assertThrows(AmqpException.class, () -> outboxEventPublisher.publish(14L));
 
         assertEquals("PENDING", row.getStatus());
         assertNull(row.getPublishedAt());
