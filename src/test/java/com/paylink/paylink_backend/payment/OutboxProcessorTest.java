@@ -1,57 +1,54 @@
 package com.paylink.paylink_backend.payment;
 
-import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
-import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
+import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.wallet.WalletService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.List;
+import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CommissionOutboxProcessorTest {
 
     @Mock
-    private OutboxEventRepository outboxEventRepository;
+    private PaymentRepository paymentRepository;
 
     @Mock
     private WalletService walletService;
 
     private CommissionOutboxProcessor processor;
-    private JsonMapper jsonMapper;
 
     @BeforeEach
     void setUp() {
-        jsonMapper = JsonMapper.builder().build();
-
-        processor = new CommissionOutboxProcessor(
-                outboxEventRepository,
-                walletService,
-                jsonMapper
-        );
+        processor = new CommissionOutboxProcessor(paymentRepository, walletService);
     }
 
     @Test
-    void processPendingEvents_withAgent_creditsCommission() throws Exception {
-
+    void onPaymentCompleted_withAgent_creditsCommission() {
         Payment payment = new Payment();
+        payment.setId(100L);
         payment.setPaymentReference("PAY-123");
 
-        PaymentCompletedEvent payload = new PaymentCompletedEvent(
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
                 100L,
                 1L,
                 "ELECTRO",
@@ -63,36 +60,20 @@ class CommissionOutboxProcessorTest {
                 new BigDecimal("1.0000")
         );
 
-        OutboxEvent event = new OutboxEvent();
-        event.setId(1L);
-        event.setPayment(payment);
-        event.setEventType("PAYMENT_COMPLETED");
-        event.setStatus("PENDING");
-        event.setPayload(jsonMapper.writeValueAsString(payload));
+        when(paymentRepository.findById(100L)).thenReturn(Optional.of(payment));
 
-        when(outboxEventRepository.findByEventTypeAndStatus(
-                "PAYMENT_COMPLETED", "PENDING"
-        )).thenReturn(List.of(event));
-
-        processor.processPendingCommissionEvents();
+        processor.onPaymentCompleted(event);
 
         verify(walletService).creditCommission(
                 2L,
                 new BigDecimal("1.0000"),
                 "PAY-123"
         );
-
-        assertEquals("PROCESSED", event.getStatus());
-        verify(outboxEventRepository).save(event);
     }
 
     @Test
-    void processPendingEvents_withoutAgent_doesNotCreditCommission() throws Exception {
-
-        Payment payment = new Payment();
-        payment.setPaymentReference("PAY-456");
-
-        PaymentCompletedEvent payload = new PaymentCompletedEvent(
+    void onPaymentCompleted_withoutAgent_doesNotCreditCommission() {
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
                 101L,
                 1L,
                 "ELECTRO",
@@ -104,34 +85,21 @@ class CommissionOutboxProcessorTest {
                 null
         );
 
-        OutboxEvent event = new OutboxEvent();
-        event.setId(2L);
-        event.setPayment(payment);
-        event.setEventType("PAYMENT_COMPLETED");
-        event.setStatus("PENDING");
-        event.setPayload(jsonMapper.writeValueAsString(payload));
+        processor.onPaymentCompleted(event);
 
-        when(outboxEventRepository.findByEventTypeAndStatus(
-                "PAYMENT_COMPLETED", "PENDING"
-        )).thenReturn(List.of(event));
-
-        processor.processPendingCommissionEvents();
-
+        verifyNoInteractions(paymentRepository);
         verify(walletService, never()).creditCommission(
                 anyLong(), any(BigDecimal.class), anyString()
         );
-
-        assertEquals("PROCESSED", event.getStatus());
-        verify(outboxEventRepository).save(event);
     }
 
     @Test
-    void processPendingEvents_whenCommissionCreditFails_keepsEventPending() throws Exception {
-
+    void onPaymentCompleted_whenCommissionCreditFails_propagatesException() {
         Payment payment = new Payment();
+        payment.setId(102L);
         payment.setPaymentReference("PAY-789");
 
-        PaymentCompletedEvent payload = new PaymentCompletedEvent(
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
                 102L,
                 1L,
                 "ELECTRO",
@@ -143,24 +111,31 @@ class CommissionOutboxProcessorTest {
                 new BigDecimal("1.0000")
         );
 
-        OutboxEvent event = new OutboxEvent();
-        event.setId(3L);
-        event.setPayment(payment);
-        event.setEventType("PAYMENT_COMPLETED");
-        event.setStatus("PENDING");
-        event.setPayload(jsonMapper.writeValueAsString(payload));
-
-        when(outboxEventRepository.findByEventTypeAndStatus(
-                "PAYMENT_COMPLETED", "PENDING"
-        )).thenReturn(List.of(event));
-
+        when(paymentRepository.findById(102L)).thenReturn(Optional.of(payment));
         doThrow(new RuntimeException("Wallet unavailable"))
                 .when(walletService)
                 .creditCommission(2L, new BigDecimal("1.0000"), "PAY-789");
 
-        processor.processPendingCommissionEvents();
+        assertThrows(RuntimeException.class, () -> processor.onPaymentCompleted(event));
+    }
 
-        assertEquals("PENDING", event.getStatus());
-        verify(outboxEventRepository, never()).save(event);
+    @Test
+    void onPaymentCompleted_whenPaymentNotFound_throwsResourceNotFoundException() {
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
+                999L,
+                1L,
+                "ELECTRO",
+                new BigDecimal("350.00"),
+                new BigDecimal("2.50"),
+                "BILLER-999",
+                Instant.now(),
+                2L,
+                new BigDecimal("1.0000")
+        );
+
+        when(paymentRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> processor.onPaymentCompleted(event));
+        verifyNoInteractions(walletService);
     }
 }
