@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-
+import java.math.RoundingMode;
 @Service
 @AllArgsConstructor
 public class PaymentService {
@@ -109,19 +109,30 @@ public class PaymentService {
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
 
-        Promotion promotion = request.promotionId() != null
-                ? promotionRepository.findById(request.promotionId()).orElse(null)
-                : null;
+        Instant now = Instant.now();
+
+        Promotion promotion = promotionRepository
+                .findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
+                        service.getBiller().getId(),
+                        now,
+                        now
+                )
+                .orElse(null);
 
         FeeBreakdown feeBreakdown = feeService.calculateFee(
-                service.getBiller().getCode(),
+                service.getFeeRule(),
                 request.billAmount()
         );
 
         BigDecimal feeAmount = feeBreakdown.feeAmount();
         BigDecimal totalAmount = feeBreakdown.totalAmount();
 
-        Instant now = Instant.now();
+        if (promotion != null) {
+            feeAmount = BigDecimal.ZERO.setScale(2);
+            totalAmount = request.billAmount().add(feeAmount);
+        }
+
+
         Payment payment = new Payment();
         payment.setCustomer(customer);
         payment.setWallet(wallet);
@@ -208,6 +219,19 @@ public class PaymentService {
             recordStatusHistory(payment, "SentToBiller", "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
+
+            if (payment.getAgent() != null) {
+                BigDecimal commissionRate = new BigDecimal("0.40");
+
+                BigDecimal commissionAmount = payment.getFeeAmount()
+                        .multiply(commissionRate)
+                        .setScale(4, RoundingMode.HALF_UP);
+
+                payment.setCommissionRate(commissionRate);
+                payment.setCommissionAmount(commissionAmount);
+
+                paymentRepository.save(payment);
+            }
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
@@ -256,6 +280,7 @@ public class PaymentService {
 
     private void recordCompletedOutboxEvent(Payment payment) {
         Instant completedAt = Instant.now();
+
         PaymentCompletedEvent eventPayload = new PaymentCompletedEvent(
                 payment.getId(),
                 payment.getCustomer().getUserId().longValue(),
@@ -263,8 +288,13 @@ public class PaymentService {
                 payment.getBillAmount(),
                 payment.getFeeAmount(),
                 payment.getBillerReference(),
-                completedAt
+                completedAt,
+                payment.getAgent() != null
+                        ? payment.getAgent().getUserId().longValue()
+                        : null,
+                payment.getCommissionAmount()
         );
+
         saveOutboxEvent(payment, "PAYMENT_COMPLETED", eventPayload, completedAt);
     }
 
