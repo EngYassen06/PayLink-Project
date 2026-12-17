@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.biller.service;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
 import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
@@ -16,6 +17,7 @@ import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -59,6 +61,12 @@ class BillerServiceTest {
     @Mock
     private FeeRuleRepository feeRuleRepository;
 
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private AuditService auditService;
+
     private BillerService billerService;
 
     @BeforeEach
@@ -68,7 +76,9 @@ class BillerServiceTest {
                 billerRepository,
                 billerServiceMapper,
                 billerServiceRepository,
-                feeRuleRepository
+                feeRuleRepository,
+                userRepository,
+                auditService
         );
     }
 

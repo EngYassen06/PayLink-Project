@@ -1,6 +1,6 @@
 package com.paylink.paylink_backend.biller.services;
 
-
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
 import com.paylink.paylink_backend.biller.dtos.BillerServiceDto;
 import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
@@ -11,12 +11,16 @@ import com.paylink.paylink_backend.biller.mappers.BillerDtoMapper;
 import com.paylink.paylink_backend.biller.mappers.BillerServiceMapper;
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.FeeRule;
+import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import lombok.AllArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +35,8 @@ public class BillerService {
     private final BillerServiceMapper billerServiceMapper;
     private final BillerServiceRepository billerServiceRepository;
     private final FeeRuleRepository feeRuleRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
 
     @Transactional
     public BillerServiceResponse createBillerService(
@@ -71,6 +77,18 @@ public class BillerService {
 
         com.paylink.paylink_backend.common.entity.BillerService savedService =
                 billerServiceRepository.save(service);
+
+        String entityId = savedService.getId() != null
+                ? String.valueOf(savedService.getId())
+                : normalizedCode;
+        auditService.log(
+                resolveActorUserId(),
+                "BILLER_SERVICE_CREATED",
+                "BILLER_SERVICE",
+                entityId,
+                "Created service " + normalizedCode + " for biller " + billerId
+        );
+
         return toServiceResponse(savedService);
     }
 
@@ -93,9 +111,21 @@ public class BillerService {
         }
 
         service.setIsActive(request.isActive());
-        return toServiceResponse(billerServiceRepository.save(service));
+        com.paylink.paylink_backend.common.entity.BillerService saved =
+                billerServiceRepository.save(service);
+
+        auditService.log(
+                resolveActorUserId(),
+                "BILLER_SERVICE_STATUS_UPDATED",
+                "BILLER_SERVICE",
+                String.valueOf(serviceId),
+                "Updated service " + serviceId + " active status to " + request.isActive()
+        );
+
+        return toServiceResponse(saved);
     }
 
+    @Transactional
     public BillerDto createBiller(CreateBillerRequest request) {
         String normalizedCode = request.code().trim().toUpperCase();
 
@@ -109,6 +139,17 @@ public class BillerService {
         biller.setCode(normalizedCode);
 
         Biller savedBiller = billerRepository.save(biller);
+
+        String entityId = savedBiller.getId() != null
+                ? String.valueOf(savedBiller.getId())
+                : normalizedCode;
+        auditService.log(
+                resolveActorUserId(),
+                "BILLER_CREATED",
+                "BILLER",
+                entityId,
+                "Created biller " + normalizedCode
+        );
 
         return billerDtoMapper.toDto(savedBiller);
     }
@@ -130,6 +171,14 @@ public class BillerService {
         biller.setIsActive(isActive);
 
         Biller updatedBiller = billerRepository.save(biller);
+
+        auditService.log(
+                resolveActorUserId(),
+                "BILLER_STATUS_UPDATED",
+                "BILLER",
+                String.valueOf(id),
+                "Updated biller " + id + " active status to " + isActive
+        );
 
         return billerDtoMapper.toDto(updatedBiller);
     }
@@ -157,6 +206,15 @@ public class BillerService {
         biller.setCallbackWaitSeconds(request.callbackWaitSeconds());
 
         Biller updatedBiller = billerRepository.save(biller);
+
+        auditService.log(
+                resolveActorUserId(),
+                "BILLER_UPDATED",
+                "BILLER",
+                String.valueOf(id),
+                "Updated biller " + normalizedCode
+        );
+
         return billerDtoMapper.toDto(updatedBiller);
     }
 
@@ -179,6 +237,17 @@ public class BillerService {
                 billerServiceRepository.findByBillerId(billerId);
 
         return billerServiceMapper.toResponse(biller, services);
+    }
+
+    private Long resolveActorUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getName() == null) {
+            return null;
+        }
+        return userRepository.findByEmail(authentication.getName())
+                .map(User::getUserId)
+                .map(Integer::longValue)
+                .orElse(null);
     }
 
     private BillerServiceResponse toServiceResponse(

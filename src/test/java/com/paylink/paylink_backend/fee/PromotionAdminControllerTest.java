@@ -1,9 +1,11 @@
 package com.paylink.paylink_backend.fee;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.Promotion;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.PromotionRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +31,9 @@ class PromotionAdminControllerTest {
 
         controller = new PromotionAdminController(
                 promotionRepository,
-                billerRepository
+                billerRepository,
+                mock(UserRepository.class),
+                mock(AuditService.class)
         );
 
         biller = new Biller();

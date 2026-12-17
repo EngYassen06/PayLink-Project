@@ -1,13 +1,23 @@
 package com.paylink.paylink_backend.fee;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.entity.FeeTier;
+import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import com.paylink.paylink_backend.common.repository.FeeTierRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @RestController
@@ -16,12 +26,18 @@ public class FeeAdminController {
 
     private final FeeRuleRepository feeRuleRepository;
     private final FeeTierRepository feeTierRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
 
     public FeeAdminController(
             FeeRuleRepository feeRuleRepository,
-            FeeTierRepository feeTierRepository) {
+            FeeTierRepository feeTierRepository,
+            UserRepository userRepository,
+            AuditService auditService) {
         this.feeRuleRepository = feeRuleRepository;
         this.feeTierRepository = feeTierRepository;
+        this.userRepository = userRepository;
+        this.auditService = auditService;
     }
 
     @GetMapping
@@ -42,7 +58,7 @@ public class FeeAdminController {
 
             case "FIXED" -> {
                 if (request.fixedAmount() == null
-                        || request.fixedAmount().compareTo(java.math.BigDecimal.ZERO) < 0) {
+                        || request.fixedAmount().compareTo(BigDecimal.ZERO) < 0) {
                     throw new IllegalArgumentException("Fixed amount must be zero or greater");
                 }
 
@@ -51,8 +67,8 @@ public class FeeAdminController {
 
             case "PERCENTAGE" -> {
                 if (request.percentageRate() == null || request.minFee() == null
-                        || request.percentageRate().compareTo(java.math.BigDecimal.ZERO) < 0
-                        || request.minFee().compareTo(java.math.BigDecimal.ZERO) < 0) {
+                        || request.percentageRate().compareTo(BigDecimal.ZERO) < 0
+                        || request.minFee().compareTo(BigDecimal.ZERO) < 0) {
                     throw new IllegalArgumentException(
                             "Percentage rate and minimum fee must be zero or greater");
                 }
@@ -73,12 +89,12 @@ public class FeeAdminController {
 
                 for (FeeUpdateRequest.TierRequest tierRequest : request.tiers()) {
                     if (tierRequest.feeAmount() == null
-                            || tierRequest.feeAmount().compareTo(java.math.BigDecimal.ZERO) < 0) {
+                            || tierRequest.feeAmount().compareTo(BigDecimal.ZERO) < 0) {
                         throw new IllegalArgumentException("Tier fee must be zero or greater");
                     }
 
                     if (tierRequest.upperBound() != null
-                            && tierRequest.upperBound().compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                            && tierRequest.upperBound().compareTo(BigDecimal.ZERO) <= 0) {
                         throw new IllegalArgumentException(
                                 "Tier upper bound must be greater than zero");
                     }
@@ -100,6 +116,28 @@ public class FeeAdminController {
                     "Unknown fee rule type: " + feeRule.getRuleType());
         }
 
-        return feeRuleRepository.save(feeRule);
+        FeeRule saved = feeRuleRepository.save(feeRule);
+
+        String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : "UNKNOWN";
+        auditService.log(
+                resolveActorUserId(),
+                "FEE_RULE_UPDATED",
+                "FEE_RULE",
+                entityId,
+                "Updated " + saved.getRuleType() + " fee rule " + entityId
+        );
+
+        return saved;
+    }
+
+    private Long resolveActorUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getName() == null) {
+            return null;
+        }
+        return userRepository.findByEmail(authentication.getName())
+                .map(User::getUserId)
+                .map(Integer::longValue)
+                .orElse(null);
     }
 }

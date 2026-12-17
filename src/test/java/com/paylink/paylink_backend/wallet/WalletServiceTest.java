@@ -7,6 +7,7 @@ import com.paylink.paylink_backend.common.repository.LedgerEntryRepository;
 import com.paylink.paylink_backend.common.repository.TopUpRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import com.paylink.paylink_backend.common.repository.WalletRepository;
+import com.paylink.paylink_backend.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +42,9 @@ class WalletServiceTest {
     @Mock
     private PaymentReferenceResolver paymentReferenceResolver;
 
+    @Mock
+    private AuditService auditService;
+
     private WalletServiceImpl walletService;
 
     @BeforeEach
@@ -50,7 +54,8 @@ class WalletServiceTest {
                 ledgerEntryRepository,
                 topUpRepository,
                 userRepository,
-                paymentReferenceResolver
+                paymentReferenceResolver,
+                auditService
         );
     }
 

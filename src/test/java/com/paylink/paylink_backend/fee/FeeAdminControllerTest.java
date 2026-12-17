@@ -1,8 +1,10 @@
 package com.paylink.paylink_backend.fee;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import com.paylink.paylink_backend.common.repository.FeeTierRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +28,9 @@ class FeeAdminControllerTest {
 
         controller = new FeeAdminController(
                 feeRuleRepository,
-                feeTierRepository
+                feeTierRepository,
+                mock(UserRepository.class),
+                mock(AuditService.class)
         );
     }
 

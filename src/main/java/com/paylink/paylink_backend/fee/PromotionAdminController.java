@@ -1,13 +1,22 @@
 package com.paylink.paylink_backend.fee;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.Promotion;
+import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.PromotionRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.*;
-import java.time.Instant;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 
 @RestController
 @RequestMapping("/api/admin/promotions")
@@ -15,18 +24,23 @@ public class PromotionAdminController {
 
     private final PromotionRepository promotionRepository;
     private final BillerRepository billerRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
 
     public PromotionAdminController(
             PromotionRepository promotionRepository,
-            BillerRepository billerRepository) {
+            BillerRepository billerRepository,
+            UserRepository userRepository,
+            AuditService auditService) {
         this.promotionRepository = promotionRepository;
         this.billerRepository = billerRepository;
-
-
+        this.userRepository = userRepository;
+        this.auditService = auditService;
     }
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
     public Promotion createPromotion(@RequestBody PromotionCreateRequest request) {
 
         if (request.billerId() == null) {
@@ -57,7 +71,29 @@ public class PromotionAdminController {
                 request.isEnabled() != null ? request.isEnabled() : false
         );
         promotion.setCreatedAt(Instant.now());
-        return promotionRepository.save(promotion);
+
+        Promotion saved = promotionRepository.save(promotion);
+
+        String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : saved.getName();
+        auditService.log(
+                resolveActorUserId(),
+                "PROMOTION_CREATED",
+                "PROMOTION",
+                entityId,
+                "Created promotion '" + saved.getName() + "' for biller " + biller.getCode()
+        );
+
+        return saved;
     }
 
+    private Long resolveActorUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getName() == null) {
+            return null;
+        }
+        return userRepository.findByEmail(authentication.getName())
+                .map(User::getUserId)
+                .map(Integer::longValue)
+                .orElse(null);
+    }
 }
