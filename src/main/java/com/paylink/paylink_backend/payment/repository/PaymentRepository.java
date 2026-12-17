@@ -38,4 +38,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             "FROM Payment p JOIN p.service s JOIN s.biller b " +
             "WHERE p.id = :id AND p.status = 'Unknown'")
     Optional<BillerQueryInfo> findQueryInfo(@Param("id") Long id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.paymentReference = :paymentReference")
+    Optional<Payment> findByPaymentReferenceForUpdate(@Param("paymentReference") String paymentReference);
 }
