@@ -42,6 +42,7 @@ public class PromotionAdminController {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public Promotion createPromotion(@RequestBody PromotionCreateRequest request) {
+        Long actorUserId = resolveActorUserId();
 
         if (request.billerId() == null) {
             throw new IllegalArgumentException("Biller ID is required");
@@ -76,7 +77,7 @@ public class PromotionAdminController {
 
         String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : saved.getName();
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "PROMOTION_CREATED",
                 "PROMOTION",
                 entityId,
@@ -88,12 +89,14 @@ public class PromotionAdminController {
 
     private Long resolveActorUserId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || authentication.getName() == null) {
-            return null;
+        if (authentication == null || authentication.getName() == null
+                || authentication.getName().isBlank()) {
+            throw new IllegalStateException("Authenticated admin user is required");
         }
         return userRepository.findByEmail(authentication.getName())
                 .map(User::getUserId)
                 .map(Integer::longValue)
-                .orElse(null);
+                .orElseThrow(() -> new IllegalStateException(
+                        "Authenticated admin user not found: " + authentication.getName()));
     }
 }

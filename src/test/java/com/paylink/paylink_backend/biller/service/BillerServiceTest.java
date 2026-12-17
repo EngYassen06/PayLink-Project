@@ -16,6 +16,10 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
+import com.paylink.paylink_backend.common.entity.User;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,6 +84,20 @@ class BillerServiceTest {
                 userRepository,
                 auditService
         );
+
+        User admin = new User();
+        admin.setUserId(1);
+        admin.setEmail("admin@paylink.local");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@paylink.local", null, List.of())
+        );
+        lenient().when(userRepository.findByEmail("admin@paylink.local"))
+                .thenReturn(Optional.of(admin));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     private CreateBillerRequest createRequest(String code) {

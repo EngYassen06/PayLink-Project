@@ -50,6 +50,7 @@ public class FeeAdminController {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public FeeRule updateFee(@RequestBody FeeUpdateRequest request) {
+        Long actorUserId = resolveActorUserId();
 
         FeeRule feeRule = feeRuleRepository.findById(request.id())
                 .orElseThrow(() -> new IllegalArgumentException("Fee rule not found"));
@@ -120,7 +121,7 @@ public class FeeAdminController {
 
         String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : "UNKNOWN";
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "FEE_RULE_UPDATED",
                 "FEE_RULE",
                 entityId,
@@ -132,12 +133,14 @@ public class FeeAdminController {
 
     private Long resolveActorUserId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || authentication.getName() == null) {
-            return null;
+        if (authentication == null || authentication.getName() == null
+                || authentication.getName().isBlank()) {
+            throw new IllegalStateException("Authenticated admin user is required");
         }
         return userRepository.findByEmail(authentication.getName())
                 .map(User::getUserId)
                 .map(Integer::longValue)
-                .orElse(null);
+                .orElseThrow(() -> new IllegalStateException(
+                        "Authenticated admin user not found: " + authentication.getName()));
     }
 }

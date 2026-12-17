@@ -46,6 +46,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -410,6 +411,19 @@ class AuditCoverageTest {
                 eq("20"),
                 contains("true")
         );
+    }
+
+    @Test
+    void updateFee_withoutAuthenticatedAdmin_throwsIllegalState() {
+        SecurityContextHolder.clearContext();
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> feeAdminController.updateFee(
+                        new FeeUpdateRequest(5, new BigDecimal("4.00"), null, null, null))
+        );
+
+        verify(auditService, never()).log(any(), any(), any(), any(), any());
     }
 
     private void authenticateAdmin(Integer adminId, String email) {

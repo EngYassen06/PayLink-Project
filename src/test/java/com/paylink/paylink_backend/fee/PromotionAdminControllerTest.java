@@ -8,6 +8,11 @@ import com.paylink.paylink_backend.common.repository.PromotionRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.paylink.paylink_backend.common.entity.User;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import java.util.List;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -28,17 +33,32 @@ class PromotionAdminControllerTest {
     void setUp() {
         promotionRepository = mock(PromotionRepository.class);
         billerRepository = mock(BillerRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
 
         controller = new PromotionAdminController(
                 promotionRepository,
                 billerRepository,
-                mock(UserRepository.class),
+                userRepository,
                 mock(AuditService.class)
         );
+
+        User admin = new User();
+        admin.setUserId(1);
+        admin.setEmail("admin@paylink.local");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@paylink.local", null, List.of())
+        );
+        when(userRepository.findByEmail("admin@paylink.local"))
+                .thenReturn(Optional.of(admin));
 
         biller = new Biller();
         biller.setId(1);
         biller.setCode("ELECTRO");
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     private PromotionCreateRequest validRequest() {

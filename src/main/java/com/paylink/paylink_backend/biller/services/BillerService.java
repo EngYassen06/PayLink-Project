@@ -43,6 +43,8 @@ public class BillerService {
             Integer billerId,
             CreateBillerServiceRequest request
     ) {
+        Long actorUserId = resolveActorUserId();
+
         Biller biller = billerRepository.findById(billerId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Biller not found with id: " + billerId
@@ -82,7 +84,7 @@ public class BillerService {
                 ? String.valueOf(savedService.getId())
                 : normalizedCode;
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "BILLER_SERVICE_CREATED",
                 "BILLER_SERVICE",
                 entityId,
@@ -98,6 +100,8 @@ public class BillerService {
             Integer serviceId,
             UpdateServiceStatusRequest request
     ) {
+        Long actorUserId = resolveActorUserId();
+
         com.paylink.paylink_backend.common.entity.BillerService service =
                 billerServiceRepository.findById(serviceId)
                         .orElseThrow(() -> new ResourceNotFoundException(
@@ -115,7 +119,7 @@ public class BillerService {
                 billerServiceRepository.save(service);
 
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "BILLER_SERVICE_STATUS_UPDATED",
                 "BILLER_SERVICE",
                 String.valueOf(serviceId),
@@ -127,6 +131,8 @@ public class BillerService {
 
     @Transactional
     public BillerDto createBiller(CreateBillerRequest request) {
+        Long actorUserId = resolveActorUserId();
+
         String normalizedCode = request.code().trim().toUpperCase();
 
         if (billerRepository.existsByCodeIgnoreCase(normalizedCode)) {
@@ -144,7 +150,7 @@ public class BillerService {
                 ? String.valueOf(savedBiller.getId())
                 : normalizedCode;
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "BILLER_CREATED",
                 "BILLER",
                 entityId,
@@ -163,6 +169,8 @@ public class BillerService {
 
     @Transactional
     public BillerDto updateBillerStatus(Integer id, Boolean isActive) {
+        Long actorUserId = resolveActorUserId();
+
         Biller biller = billerRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Biller not found with id: " + id
@@ -173,7 +181,7 @@ public class BillerService {
         Biller updatedBiller = billerRepository.save(biller);
 
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "BILLER_STATUS_UPDATED",
                 "BILLER",
                 String.valueOf(id),
@@ -191,6 +199,8 @@ public class BillerService {
 
     @Transactional
     public BillerDto updateBiller(Integer id, CreateBillerRequest request) {
+        Long actorUserId = resolveActorUserId();
+
         Biller biller = billerRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Biller not found with id: " + id));
 
@@ -208,7 +218,7 @@ public class BillerService {
         Biller updatedBiller = billerRepository.save(biller);
 
         auditService.log(
-                resolveActorUserId(),
+                actorUserId,
                 "BILLER_UPDATED",
                 "BILLER",
                 String.valueOf(id),
@@ -241,13 +251,15 @@ public class BillerService {
 
     private Long resolveActorUserId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || authentication.getName() == null) {
-            return null;
+        if (authentication == null || authentication.getName() == null
+                || authentication.getName().isBlank()) {
+            throw new IllegalStateException("Authenticated admin user is required");
         }
         return userRepository.findByEmail(authentication.getName())
                 .map(User::getUserId)
                 .map(Integer::longValue)
-                .orElse(null);
+                .orElseThrow(() -> new IllegalStateException(
+                        "Authenticated admin user not found: " + authentication.getName()));
     }
 
     private BillerServiceResponse toServiceResponse(
