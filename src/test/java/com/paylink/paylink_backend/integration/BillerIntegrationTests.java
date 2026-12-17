@@ -1,0 +1,274 @@
+package com.paylink.paylink_backend.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.client.RestClient;
+
+class BillerIntegrationTests {
+
+    @Test
+    void electroCoMapsInquiryPaymentAndFailure() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/bills/MTR-1", exchange -> {
+            sendJson(exchange, 200, """
+                    {"meterNumber":"MTR-1","customerName":"Ahmed","amountDue":352.50,
+                     "currency":"EGP","status":"UNPAID"}
+                    """);
+        });
+        AtomicReference<String> paymentBody = new AtomicReference<>();
+        server.createContext("/api/v1/payments", exchange -> {
+            paymentBody.set(new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8));
+            if (exchange.getRequestMethod().equals("GET")) {
+                sendJson(exchange, 200,
+                        "{\"paymentRef\":\"PL-1\",\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
+            } else {
+                sendJson(exchange, 200,
+                        "{\"paymentRef\":\"PL-1\",\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
+            }
+        });
+        server.start();
+
+        RestClient restClient = RestClient.create();
+        ElectroCoAdapter adapter = new ElectroCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                restClient
+        );
+
+        BillerAdapter.BillerInquiryResponse inquiry = adapter.inquire(
+                new BillerAdapter.BillerInquiryRequest("ELECTROCO", "MTR-1", null)
+        );
+        assertEquals("MTR-1", inquiry.billerReference());
+        assertEquals(new BigDecimal("352.50"), inquiry.amount());
+
+        BillerAdapter.BillerPayResponse pay = adapter.pay(new BillerAdapter.BillerPayRequest(
+                1L, "PL-1", "ELECTROCO", "MTR-1", new BigDecimal("352.50")
+        ));
+        assertEquals("SUCCESS", pay.status());
+        assertTrue(paymentBody.get().contains("\"paymentRef\":\"PL-1\""));
+        assertTrue(paymentBody.get().contains("\"meterNumber\":\"MTR-1\""));
+
+        server.stop(0);
+    }
+
+    @Test
+    void aquaCoMapsSoapInquiryPaymentStatusAndFault() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ws/water", exchange -> {
+            String request = new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8);
+            if (request.contains("GetWaterBillRequest")) {
+                sendXml(exchange, 200, """
+                        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                          <soap:Body><GetWaterBillResponse>
+                            <billId>AQ-1</billId><accountNumber>WTR-1</accountNumber>
+                            <subscriberName>Ahmed</subscriberName><amount>145.50</amount>
+                            <currency>EGP</currency><status>UNPAID</status>
+                          </GetWaterBillResponse></soap:Body>
+                        </soap:Envelope>
+                        """);
+            } else if (request.contains("PayWaterBillRequest")) {
+                if (request.contains("500.00")) {
+                    sendXml(exchange, 400, """
+                            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                              <soap:Body><soap:Fault>
+                                <faultcode>soap:Client</faultcode>
+                                <faultstring>Payment amount exceeds bill amount</faultstring>
+                              </soap:Fault></soap:Body>
+                            </soap:Envelope>
+                            """);
+                } else {
+                    sendXml(exchange, 200, """
+                            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                              <soap:Body><PayWaterBillResponse>
+                                <paymentRef>PL-WTR-1</paymentRef><billId>AQ-1</billId>
+                                <status>PAID</status><message>Water bill paid successfully</message>
+                              </PayWaterBillResponse></soap:Body>
+                            </soap:Envelope>
+                            """);
+                }
+            } else {
+                sendXml(exchange, 200, """
+                        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                          <soap:Body><GetPaymentStatusResponse>
+                            <paymentRef>PL-WTR-1</paymentRef><billId>AQ-1</billId>
+                            <status>PAID</status><amount>145.50</amount>
+                          </GetPaymentStatusResponse></soap:Body>
+                        </soap:Envelope>
+                        """);
+            }
+        });
+        server.start();
+
+        AquaCoAdapter adapter = new AquaCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                RestClient.create()
+        );
+
+        BillerAdapter.BillerInquiryResponse inquiry = adapter.inquire(
+                new BillerAdapter.BillerInquiryRequest("AQUACO", "WTR-1", null)
+        );
+        assertEquals("AQ-1", inquiry.billerReference());
+
+        BillerAdapter.BillerPayResponse pay = adapter.pay(new BillerAdapter.BillerPayRequest(
+                2L, "PL-WTR-1", "AQUACO", "AQ-1", new BigDecimal("145.50")
+        ));
+        assertEquals("SUCCESS", pay.status());
+
+        BillerAdapter.BillerPayResponse refused = adapter.pay(new BillerAdapter.BillerPayRequest(
+                3L, "PL-WTR-2", "AQUACO", "AQ-1", new BigDecimal("500.00")
+        ));
+        assertEquals("FAILED", refused.status());
+        assertTrue(refused.message().contains("exceeds bill amount"));
+
+        BillerAdapter.BillerPayResponse status = adapter.queryStatus("PL-WTR-1");
+        assertEquals("SUCCESS", status.status());
+
+        server.stop(0);
+    }
+
+    @Test
+    void topUpNetMapsAcceptedAndQueryStatuses() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> receivedRequest = new AtomicReference<>();
+        server.createContext("/api/v1/topups", exchange -> {
+            if (exchange.getRequestMethod().equals("POST")) {
+                receivedRequest.set(new String(exchange.getRequestBody().readAllBytes(),
+                        StandardCharsets.UTF_8));
+                sendJson(exchange, 202,
+                        "{\"paymentRef\":\"PL-TOP-1\",\"status\":\"PENDING\","
+                                + "\"message\":\"accepted\",\"callbackDelivered\":false}");
+            } else {
+                sendJson(exchange, 200,
+                        "{\"paymentRef\":\"PL-TOP-1\",\"status\":\"SUCCESS\","
+                                + "\"message\":\"completed\",\"callbackDelivered\":true}");
+            }
+        });
+        server.start();
+
+        TopUpNetAdapter adapter = new TopUpNetAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                "http://app:8080/api/callbacks/topupnet",
+                RestClient.create()
+        );
+
+        BillerAdapter.BillerPayResponse accepted = adapter.pay(new BillerAdapter.BillerPayRequest(
+                4L, "PL-TOP-1", "TOPUPNET", "01012345678", new BigDecimal("50.00")
+        ));
+        assertEquals("ACCEPTED", accepted.status());
+        assertTrue(receivedRequest.get().contains("api/callbacks/topupnet"));
+
+        BillerAdapter.BillerPayResponse success = adapter.queryStatus("PL-TOP-1");
+        assertEquals("SUCCESS", success.status());
+
+        server.stop(0);
+    }
+
+    @Test
+    void electroCo503AndOtherBillerResponsesRemainIndependent() throws IOException {
+        HttpServer electro = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        electro.createContext("/api/v1/payments", exchange ->
+                sendJson(exchange, 503, "{\"message\":\"unavailable\"}")
+        );
+        electro.start();
+
+        ElectroCoAdapter electroAdapter = new ElectroCoAdapter(
+                "http://127.0.0.1:" + electro.getAddress().getPort(),
+                RestClient.create()
+        );
+        BillerAdapter.BillerPayResponse electroResult = electroAdapter.pay(new BillerAdapter.BillerPayRequest(
+                5L, "PL-503", "ELECTROCO", "MTR-503", new BigDecimal("10.00")
+        ));
+        assertEquals("UNKNOWN", electroResult.status());
+
+        HttpServer aqua = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        aqua.createContext("/ws/water", exchange -> sendXml(exchange, 200, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><PayWaterBillResponse>
+                    <paymentRef>PL-WTR-OK</paymentRef><status>PAID</status>
+                  </PayWaterBillResponse></soap:Body>
+                </soap:Envelope>
+                """));
+        aqua.start();
+        AquaCoAdapter aquaAdapter = new AquaCoAdapter(
+                "http://127.0.0.1:" + aqua.getAddress().getPort(),
+                RestClient.create()
+        );
+        assertEquals("SUCCESS", aquaAdapter.pay(new BillerAdapter.BillerPayRequest(
+                6L, "PL-WTR-OK", "AQUACO", "AQ-OK", new BigDecimal("10.00")
+        )).status());
+
+        electro.stop(0);
+        aqua.stop(0);
+    }
+
+    @Test
+    void factorySupportsTestOnlyGasCoAdapter() {
+        BillerAdapter gasCo = new BillerAdapter() {
+            @Override
+            public String getBillerCode() {
+                return "gasco";
+            }
+
+            @Override
+            public BillerInquiryResponse inquire(BillerInquiryRequest request) {
+                return new BillerInquiryResponse(
+                        "GASCO", "GAS-1", null, null, "EGP", "UNPAID"
+                );
+            }
+
+            @Override
+            public BillerPayResponse pay(BillerPayRequest request) {
+                return new BillerPayResponse("SUCCESS", "GAS-REF-1", "paid");
+            }
+
+            @Override
+            public BillerPayResponse queryStatus(String paymentRef) {
+                return new BillerPayResponse("SUCCESS", paymentRef, "paid");
+            }
+        };
+
+        BillerAdapterFactory factory = new BillerAdapterFactory(java.util.List.of(gasCo));
+        BillerGateway gateway = new BillerGatewayImpl(factory);
+        BillerAdapter.BillerPayResponse response = gateway.pay(new BillerAdapter.BillerPayRequest(
+                7L, "GAS-PAY-1", "GASCO", "GAS-METER-1", new BigDecimal("25.00")
+        ));
+
+        assertEquals("SUCCESS", response.status());
+        assertEquals("GAS-REF-1", response.billerReference());
+        assertNotNull(factory.getAdapter("  gasco "));
+    }
+
+    private static void sendJson(
+            com.sun.net.httpserver.HttpExchange exchange,
+            int status,
+            String body
+    ) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
+    private static void sendXml(
+            com.sun.net.httpserver.HttpExchange exchange,
+            int status,
+            String body
+    ) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/xml");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+}

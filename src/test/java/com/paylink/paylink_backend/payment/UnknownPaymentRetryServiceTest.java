@@ -7,8 +7,8 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -68,12 +68,12 @@ class UnknownPaymentRetryServiceTest {
 
     @Test
     void queryBiller_whenUnknown_callsBillerWithPaymentReference() {
-        BillerPayResponse expected = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse expected = mock(BillerAdapter.BillerPayResponse.class);
         when(paymentRepository.findQueryInfo(1L))
                 .thenReturn(Optional.of(new BillerQueryInfo("PAY-REF-1", "ELECTROCO")));
         when(billerGateway.queryStatus("ELECTROCO", "PAY-REF-1")).thenReturn(expected);
 
-        BillerPayResponse actual = retryService.queryBiller(1L);
+        BillerAdapter.BillerPayResponse actual = retryService.queryBiller(1L);
 
         assertSame(expected, actual);
         verify(billerGateway).queryStatus("ELECTROCO", "PAY-REF-1");
@@ -99,7 +99,7 @@ class UnknownPaymentRetryServiceTest {
     @Test
     void applyResult_whenBillerReturnsSuccess_completesPaymentCapturesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(1L, 0);
-        BillerPayResponse response = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
         when(response.status()).thenReturn("SUCCESS");
         when(response.billerReference()).thenReturn("BILLER-REF-123");
         when(paymentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(payment));
@@ -123,7 +123,7 @@ class UnknownPaymentRetryServiceTest {
     @Test
     void applyResult_whenBillerReturnsFailed_failsAndRefundsPaymentReleasesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(2L, 0);
-        BillerPayResponse response = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
         when(response.status()).thenReturn("FAILED");
         when(paymentRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(payment));
 
@@ -178,7 +178,7 @@ class UnknownPaymentRetryServiceTest {
 
         for (String status : new String[]{"PENDING", "NOT_FOUND"}) {
             Payment payment = buildUnknownPayment(6L, 0);
-            BillerPayResponse response = mock(BillerPayResponse.class);
+            BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
             when(response.status()).thenReturn(status);
             when(paymentRepository.findByIdForUpdate(6L)).thenReturn(Optional.of(payment));
 
@@ -215,7 +215,7 @@ class UnknownPaymentRetryServiceTest {
     @Test
     void applyResult_whenWalletThrows_propagatesAndRecordFailedAttemptIncrementsRetry() {
         Payment payment = buildUnknownPayment(7L, 0);
-        BillerPayResponse response = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
         when(response.status()).thenReturn("FAILED");
         when(paymentRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(payment));
         doThrow(new RuntimeException("Wallet unavailable")).when(walletService).releaseHold("PAY-REF-7");
@@ -241,7 +241,7 @@ class UnknownPaymentRetryServiceTest {
         payment.setStatus("Completed");
         when(paymentRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(payment));
 
-        retryService.applyResult(5L, mock(BillerPayResponse.class));
+        retryService.applyResult(5L, mock(BillerAdapter.BillerPayResponse.class));
 
         verifyNoInteractions(walletService, outboxEventRepository, paymentStatusHistoryRepository);
         verify(paymentRepository, never()).save(any());

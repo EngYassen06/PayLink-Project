@@ -8,8 +8,8 @@ import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -47,7 +47,7 @@ public class UnknownPaymentRetryService {
     private final WalletService walletService;
     private final ObjectMapper objectMapper;
 
-    public BillerPayResponse queryBiller(Long id) {
+    public BillerAdapter.BillerPayResponse queryBiller(Long id) {
         BillerQueryInfo info = paymentRepository.findQueryInfo(id).orElse(null);
         if (info == null) {
             return null;
@@ -62,7 +62,7 @@ public class UnknownPaymentRetryService {
     }
 
     @Transactional
-    public void applyResult(Long id, BillerPayResponse response) {
+    public void applyResult(Long id, BillerAdapter.BillerPayResponse response) {
         Payment payment = paymentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
 

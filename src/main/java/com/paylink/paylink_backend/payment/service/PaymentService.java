@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.payment.service;
 
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.paylink.paylink_backend.common.entity.*;
@@ -13,8 +14,6 @@ import com.paylink.paylink_backend.fee.FeeBreakdown;
 import com.paylink.paylink_backend.fee.FeeService;
 import com.paylink.paylink_backend.fraud.service.FraudService;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayRequest;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentCreationResult;
 import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
@@ -210,9 +209,9 @@ public class PaymentService {
         paymentRepository.save(payment);
         recordStatusHistory(payment, "FundsHeld", "SentToBiller", "SENT_TO_BILLER", null);
 
-        BillerPayResponse response;
+        BillerAdapter.BillerPayResponse response;
         try {
-            response = billerGateway.pay(new BillerPayRequest(
+            response = billerGateway.pay(new BillerAdapter.BillerPayRequest(
                     payment.getId(),
                     payment.getPaymentReference(),
                     service.getBiller().getCode(),

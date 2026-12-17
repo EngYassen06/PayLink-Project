@@ -7,8 +7,8 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryWorker;
@@ -71,7 +71,7 @@ class UnknownPaymentRetryIntegrationTest {
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
         BillerQueryInfo queryInfo = paymentRepository.findQueryInfo(created.paymentId()).orElseThrow();
-        BillerPayResponse successResponse = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse successResponse = mock(BillerAdapter.BillerPayResponse.class);
         when(successResponse.status()).thenReturn("SUCCESS");
         when(successResponse.billerReference()).thenReturn("BILLER-REF-IT-1");
         when(billerGateway.queryStatus(queryInfo.billerCode(), created.paymentReference()))
@@ -121,7 +121,7 @@ class UnknownPaymentRetryIntegrationTest {
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
         BillerQueryInfo queryInfo = paymentRepository.findQueryInfo(created.paymentId()).orElseThrow();
-        BillerPayResponse failedResponse = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse failedResponse = mock(BillerAdapter.BillerPayResponse.class);
         when(failedResponse.status()).thenReturn("FAILED");
         when(billerGateway.queryStatus(queryInfo.billerCode(), created.paymentReference()))
                 .thenReturn(failedResponse);
