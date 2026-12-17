@@ -436,6 +436,32 @@ class PaymentServiceTest {
     }
 
     @Test
+    void createPayment_nonAgentUserId_throwsException() {
+        stubCommonSetup();
+
+        User nonAgent = new User();
+        nonAgent.setUserId(3);
+        nonAgent.setRole(Role.CUSTOMER);
+        when(userRepository.findById(3)).thenReturn(Optional.of(nonAgent));
+
+        PaymentRequest invalidRoleRequest = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of(),
+                3
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, invalidRoleRequest, EMAIL)
+        );
+
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
     void getPaymentWithHistory_usesCorrectPaymentId() {
         Payment payment = createLookupPayment(203L, "PAY-203");
 
@@ -478,6 +504,7 @@ class PaymentServiceTest {
 
         return history;
     }
+
 
     @Test
     void createPayment_validPromotion_appliesZeroFee() {

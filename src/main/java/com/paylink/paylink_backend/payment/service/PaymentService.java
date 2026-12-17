@@ -123,6 +123,9 @@ public class PaymentService {
         if (request.agentId() != null) {
             agent = userRepository.findById(request.agentId())
                     .orElseThrow(() -> new ResourceNotFoundException("Agent not found"));
+            if (agent.getRole() != Role.AGENT) {
+                throw new IllegalArgumentException("User is not an agent");
+            }
         }
 
         Instant now = Instant.now();
