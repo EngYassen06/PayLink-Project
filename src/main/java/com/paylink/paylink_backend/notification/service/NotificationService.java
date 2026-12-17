@@ -17,8 +17,11 @@ import com.paylink.paylink_backend.notification.service.NotificationTemplateServ
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -41,7 +44,9 @@ public class NotificationService {
     private final NotificationTemplateService templateService;
     private final List<NotificationSender> senders;
     private final int maxAttempts;
+    private NotificationService self;
 
+    @Autowired
     public NotificationService(
             NotificationRepository notificationRepository,
             NotificationAttemptRepository notificationAttemptRepository,
@@ -57,6 +62,14 @@ public class NotificationService {
         this.templateService = templateService;
         this.senders = senders;
         this.maxAttempts = Math.max(1, maxAttempts);
+        this.self = this;
+    }
+
+    @Autowired
+    public void setSelf(@Lazy NotificationService self) {
+        if (self != null) {
+            this.self = self;
+        }
     }
 
     public void handlePaymentCompleted(PaymentCompletedEvent event) {
@@ -127,7 +140,7 @@ public class NotificationService {
 
         for (NotificationSender sender : senders) {
             try {
-                sendWithRetries(user, payment, eventType, sender, message);
+                self.processChannel(user, payment, eventType, sender, message);
             } catch (Exception ex) {
                 log.error("Unexpected error while processing {} notification for payment {}",
                         sender.channel(), payment.getId(), ex);
@@ -135,7 +148,8 @@ public class NotificationService {
         }
     }
 
-    private void sendWithRetries(
+    @Transactional
+    public void processChannel(
             User user,
             Payment payment,
             String eventType,
