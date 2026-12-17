@@ -3,6 +3,7 @@ package com.paylink.paylink_backend.payment;
 import com.paylink.paylink_backend.common.entity.*;
 import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.common.exception.InsufficientFundsException;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.*;
 import com.paylink.paylink_backend.fee.FeeBreakdown;
 import com.paylink.paylink_backend.fee.FeeService;
@@ -10,6 +11,7 @@ import com.paylink.paylink_backend.fraud.service.FraudService;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
@@ -17,9 +19,6 @@ import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepositor
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
-import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
-import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
-import java.util.List;
 import com.paylink.paylink_backend.wallet.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -120,32 +120,6 @@ class PaymentServiceTest {
             if (p.getId() == null) {
                 p.setId(100L);
             }
-            return p;
-        });
-    }
-
-    private void stubCommonHappySetupWithAgent() {
-        stubCommonSetup();
-
-        User agent = new User();
-        agent.setUserId(2);
-        agent.setRole(Role.AGENT);
-
-        when(feeService.calculateFee(any(FeeRule.class), eq(new BigDecimal("350.00"))))
-                .thenReturn(new FeeBreakdown(
-                        new BigDecimal("350.00"),
-                        new BigDecimal("2.50"),
-                        new BigDecimal("352.50")
-                ));
-
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
-            Payment p = invocation.getArgument(0);
-            p.setAgent(agent);
-
-            if (p.getId() == null) {
-                p.setId(100L);
-            }
-
             return p;
         });
     }
@@ -291,8 +265,21 @@ class PaymentServiceTest {
     }
 
     @Test
-    void createPayment_successWithAgent_recordsCommissionInOutbox() {
-        stubCommonHappySetupWithAgent();
+    void createPayment_successWithAgent_resolvesAgentAndRecordsCommissionInOutbox() {
+        stubCommonHappySetup();
+
+        User agent = new User();
+        agent.setUserId(2);
+        agent.setRole(Role.AGENT);
+        when(userRepository.findById(2)).thenReturn(Optional.of(agent));
+
+        PaymentRequest agentRequest = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of(),
+                2
+        );
 
         BillerPayResponse billerResponse = mock(BillerPayResponse.class);
         when(billerResponse.status()).thenReturn("SUCCESS");
@@ -301,36 +288,54 @@ class PaymentServiceTest {
 
         PaymentResponse result = paymentService.createPayment(
                 IDEMPOTENCY_KEY,
-                request,
+                agentRequest,
                 EMAIL
         );
 
         assertEquals("Completed", result.status());
 
-        // Verify commission details were saved with the payment.
         verify(paymentRepository, atLeastOnce()).save(argThat(payment ->
-                payment.getCommissionRate() != null
+                payment.getAgent() != null
+                        && payment.getAgent().getUserId().equals(2)
+                        && payment.getCommissionRate() != null
                         && payment.getCommissionRate().compareTo(new BigDecimal("0.40")) == 0
                         && payment.getCommissionAmount() != null
                         && payment.getCommissionAmount().compareTo(new BigDecimal("1.0000")) == 0
         ));
 
-        // Verify the completed event contains the commission details.
-        ArgumentCaptor<OutboxEvent> captor =
-                ArgumentCaptor.forClass(OutboxEvent.class);
-
+        ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(captor.capture());
 
         OutboxEvent savedEvent = captor.getValue();
-
         assertEquals("PAYMENT_COMPLETED", savedEvent.getEventType());
         assertTrue(savedEvent.getPayload().contains("\"agentId\":2"));
         assertTrue(savedEvent.getPayload().contains("\"commissionAmount\":1.0000"));
 
-        // PaymentService must not credit commission directly.
         verify(walletService, never()).creditCommission(
                 anyLong(), any(BigDecimal.class), anyString()
         );
+    }
+
+    @Test
+    void createPayment_unknownAgentId_throwsResourceNotFound() {
+        stubCommonSetup();
+        when(userRepository.findById(999)).thenReturn(Optional.empty());
+
+        PaymentRequest invalidAgentRequest = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of(),
+                999
+        );
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, invalidAgentRequest, EMAIL)
+        );
+
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
     }
 
     @Test
@@ -431,6 +436,32 @@ class PaymentServiceTest {
     }
 
     @Test
+    void createPayment_nonAgentUserId_throwsException() {
+        stubCommonSetup();
+
+        User nonAgent = new User();
+        nonAgent.setUserId(3);
+        nonAgent.setRole(Role.CUSTOMER);
+        when(userRepository.findById(3)).thenReturn(Optional.of(nonAgent));
+
+        PaymentRequest invalidRoleRequest = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of(),
+                3
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, invalidRoleRequest, EMAIL)
+        );
+
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
     void getPaymentWithHistory_usesCorrectPaymentId() {
         Payment payment = createLookupPayment(203L, "PAY-203");
 
@@ -473,6 +504,7 @@ class PaymentServiceTest {
 
         return history;
     }
+
 
     @Test
     void createPayment_validPromotion_appliesZeroFee() {

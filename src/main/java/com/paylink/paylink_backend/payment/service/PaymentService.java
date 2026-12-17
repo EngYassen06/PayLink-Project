@@ -119,6 +119,15 @@ public class PaymentService {
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
 
+        User agent = null;
+        if (request.agentId() != null) {
+            agent = userRepository.findById(request.agentId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Agent not found"));
+            if (agent.getRole() != Role.AGENT) {
+                throw new IllegalArgumentException("User is not an agent");
+            }
+        }
+
         Instant now = Instant.now();
 
         Promotion promotion = promotionRepository
@@ -144,6 +153,7 @@ public class PaymentService {
 
         Payment payment = new Payment();
         payment.setCustomer(customer);
+        payment.setAgent(agent);
         payment.setWallet(wallet);
         payment.setService(service);
         payment.setPromotion(promotion);

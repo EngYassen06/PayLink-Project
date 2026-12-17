@@ -247,6 +247,33 @@ class UnknownPaymentRetryServiceTest {
         verify(paymentRepository, never()).save(any());
     }
 
+    @Test
+    void applyResult_whenAgentPaymentSucceeds_calculatesCommissionAndIncludesInOutbox() {
+        Payment payment = buildUnknownPayment(8L, 0);
+        User agent = new User();
+        agent.setUserId(200);
+        payment.setAgent(agent);
+
+        BillerPayResponse response = mock(BillerPayResponse.class);
+        when(response.status()).thenReturn("SUCCESS");
+        when(response.billerReference()).thenReturn("BILLER-REF-AGENT");
+        when(paymentRepository.findByIdForUpdate(8L)).thenReturn(Optional.of(payment));
+
+        retryService.applyResult(8L, response);
+
+        assertEquals("Completed", payment.getStatus());
+        assertEquals(new BigDecimal("0.40"), payment.getCommissionRate());
+        assertEquals(new BigDecimal("2.0000"), payment.getCommissionAmount());
+
+        verify(walletService).captureHold("PAY-REF-8");
+
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEventRepository).save(outboxCaptor.capture());
+        assertEquals("PAYMENT_COMPLETED", outboxCaptor.getValue().getEventType());
+        assertTrue(outboxCaptor.getValue().getPayload().contains("200"));
+        assertTrue(outboxCaptor.getValue().getPayload().contains("2.0000"));
+    }
+
     private Payment buildUnknownPayment(Long id, int retryCount) {
         Biller biller = new Biller();
         biller.setCode("ELECTROCO");

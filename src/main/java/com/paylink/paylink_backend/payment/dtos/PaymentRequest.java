@@ -16,6 +16,16 @@ public record PaymentRequest(
 
         Integer promotionId,
 
-        Map<Integer, String> inputValues
+        Map<Integer, String> inputValues,
+
+        Integer agentId
 ) {
+        public PaymentRequest(
+                Integer serviceId,
+                BigDecimal billAmount,
+                Integer promotionId,
+                Map<Integer, String> inputValues
+        ) {
+                this(serviceId, billAmount, promotionId, inputValues, null);
+        }
 }

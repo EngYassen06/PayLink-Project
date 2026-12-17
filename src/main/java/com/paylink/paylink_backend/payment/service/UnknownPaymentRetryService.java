@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -77,6 +79,16 @@ public class UnknownPaymentRetryService {
             recordStatusHistory(payment, "Unknown", "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
+            if (payment.getAgent() != null) {
+                BigDecimal commissionRate = new BigDecimal("0.40");
+                BigDecimal commissionAmount = payment.getFeeAmount()
+                        .multiply(commissionRate)
+                        .setScale(4, RoundingMode.HALF_UP);
+
+                payment.setCommissionRate(commissionRate);
+                payment.setCommissionAmount(commissionAmount);
+                paymentRepository.save(payment);
+            }
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
