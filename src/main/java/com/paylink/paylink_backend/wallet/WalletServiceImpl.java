@@ -1,6 +1,14 @@
 package com.paylink.paylink_backend.wallet;
 
-import com.paylink.paylink_backend.common.entity.*;
+import com.paylink.paylink_backend.audit.AuditService;
+import com.paylink.paylink_backend.common.entity.LedgerEntry;
+import com.paylink.paylink_backend.common.entity.LedgerEntryType;
+import com.paylink.paylink_backend.common.entity.Role;
+import com.paylink.paylink_backend.common.entity.TopUp;
+import com.paylink.paylink_backend.common.entity.TopUpMethod;
+import com.paylink.paylink_backend.common.entity.TopUpStatus;
+import com.paylink.paylink_backend.common.entity.User;
+import com.paylink.paylink_backend.common.entity.Wallet;
 import com.paylink.paylink_backend.common.exception.InsufficientFundsException;
 import com.paylink.paylink_backend.common.exception.NoActiveHoldException;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
@@ -24,18 +32,21 @@ public class WalletServiceImpl implements WalletService {
     private final TopUpRepository topUpRepository;
     private final UserRepository userRepository;
     private final PaymentReferenceResolver paymentReferenceResolver;
+    private final AuditService auditService;
 
     public WalletServiceImpl(
             WalletRepository walletRepository,
             LedgerEntryRepository ledgerEntryRepository,
             TopUpRepository topUpRepository,
             UserRepository userRepository,
-            PaymentReferenceResolver paymentReferenceResolver) {
+            PaymentReferenceResolver paymentReferenceResolver,
+            AuditService auditService) {
         this.walletRepository = walletRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
         this.topUpRepository = topUpRepository;
         this.userRepository = userRepository;
         this.paymentReferenceResolver = paymentReferenceResolver;
+        this.auditService = auditService;
     }
 
     @Override
@@ -73,6 +84,15 @@ public class WalletServiceImpl implements WalletService {
         entry.setPostingKey(postingKey);
 
         ledgerEntryRepository.save(entry);
+
+        auditService.log(
+                userId,
+                "WALLET_HOLD",
+                "PAYMENT",
+                String.valueOf(payment.paymentId()),
+                "Held " + amount + " EGP on wallet " + wallet.getWalletId()
+                        + " for payment " + paymentRef
+        );
     }
 
     @Override
@@ -105,6 +125,15 @@ public class WalletServiceImpl implements WalletService {
         entry.setPostingKey(postingKey);
 
         ledgerEntryRepository.save(entry);
+
+        auditService.log(
+                null,
+                "WALLET_CAPTURE",
+                "PAYMENT",
+                String.valueOf(payment.paymentId()),
+                "Captured " + paymentHeld + " EGP on wallet " + wallet.getWalletId()
+                        + " for payment " + paymentRef
+        );
     }
 
     @Override
@@ -137,6 +166,15 @@ public class WalletServiceImpl implements WalletService {
         entry.setPostingKey(postingKey);
 
         ledgerEntryRepository.save(entry);
+
+        auditService.log(
+                null,
+                "WALLET_RELEASE",
+                "PAYMENT",
+                String.valueOf(payment.paymentId()),
+                "Released " + paymentHeld + " EGP hold on wallet " + wallet.getWalletId()
+                        + " for payment " + paymentRef
+        );
     }
 
     @Override
@@ -173,6 +211,15 @@ public class WalletServiceImpl implements WalletService {
         entry.setPostingKey(postingKey);
 
         ledgerEntryRepository.save(entry);
+
+        auditService.log(
+                null,
+                "WALLET_COMMISSION_CREDIT",
+                "PAYMENT",
+                String.valueOf(payment.paymentId()),
+                "Credited " + amount + " EGP commission to agent " + agentId
+                        + " (wallet " + agentWallet.getWalletId() + ") for payment " + paymentRef
+        );
     }
 
     @Override
@@ -223,7 +270,13 @@ public class WalletServiceImpl implements WalletService {
         topUp.setStatus(TopUpStatus.COMPLETED);
         topUp.setGatewayReference("SIM-" + UUID.randomUUID());
 
-        return postTopUpAndBuildSummary(wallet, topUp, normalizedAmount);
+        return postTopUpAndBuildSummary(
+                wallet,
+                topUp,
+                normalizedAmount,
+                userId != null ? userId.longValue() : null,
+                "WALLET_TOPUP"
+        );
     }
 
     @Override
@@ -253,7 +306,13 @@ public class WalletServiceImpl implements WalletService {
         topUp.setAmount(normalizedAmount);
         topUp.setStatus(TopUpStatus.COMPLETED);
 
-        return postTopUpAndBuildSummary(customerWallet, topUp, normalizedAmount);
+        return postTopUpAndBuildSummary(
+                customerWallet,
+                topUp,
+                normalizedAmount,
+                agentUserId != null ? agentUserId.longValue() : null,
+                "WALLET_AGENT_CASH_TOPUP"
+        );
     }
 
     @Override
@@ -278,7 +337,11 @@ public class WalletServiceImpl implements WalletService {
     }
 
     private WalletSummaryResponse postTopUpAndBuildSummary(
-            Wallet wallet, TopUp topUp, BigDecimal normalizedAmount) {
+            Wallet wallet,
+            TopUp topUp,
+            BigDecimal normalizedAmount,
+            Long actorUserId,
+            String auditAction) {
         TopUp savedTopUp = topUpRepository.save(topUp);
 
         LedgerEntry entry = new LedgerEntry();
@@ -290,6 +353,18 @@ public class WalletServiceImpl implements WalletService {
         entry.setPostingKey("TOPUP:" + savedTopUp.getTopUpId());
 
         ledgerEntryRepository.save(entry);
+
+        String topUpEntityId = savedTopUp.getTopUpId() != null
+                ? String.valueOf(savedTopUp.getTopUpId())
+                : "WALLET-" + wallet.getWalletId();
+        auditService.log(
+                actorUserId,
+                auditAction,
+                "TOPUP",
+                topUpEntityId,
+                "Topped up " + normalizedAmount + " EGP via " + savedTopUp.getMethod()
+                        + " into wallet " + wallet.getWalletId()
+        );
 
         BigDecimal available = ledgerEntryRepository.calculateAvailableBalance(wallet.getWalletId());
         BigDecimal held = ledgerEntryRepository.calculateHeldBalance(wallet.getWalletId());

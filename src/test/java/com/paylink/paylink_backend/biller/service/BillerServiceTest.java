@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.biller.service;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.biller.dtos.BillerDto;
 import com.paylink.paylink_backend.biller.dtos.BillerServiceResponse;
 import com.paylink.paylink_backend.biller.dtos.CreateBillerRequest;
@@ -15,7 +16,12 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.BillerServiceRepository;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
+import com.paylink.paylink_backend.common.entity.User;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -59,6 +65,12 @@ class BillerServiceTest {
     @Mock
     private FeeRuleRepository feeRuleRepository;
 
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private AuditService auditService;
+
     private BillerService billerService;
 
     @BeforeEach
@@ -68,8 +80,24 @@ class BillerServiceTest {
                 billerRepository,
                 billerServiceMapper,
                 billerServiceRepository,
-                feeRuleRepository
+                feeRuleRepository,
+                userRepository,
+                auditService
         );
+
+        User admin = new User();
+        admin.setUserId(1);
+        admin.setEmail("admin@paylink.local");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@paylink.local", null, List.of())
+        );
+        lenient().when(userRepository.findByEmail("admin@paylink.local"))
+                .thenReturn(Optional.of(admin));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     private CreateBillerRequest createRequest(String code) {

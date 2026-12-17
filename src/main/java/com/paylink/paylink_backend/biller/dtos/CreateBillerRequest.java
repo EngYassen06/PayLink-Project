@@ -25,6 +25,17 @@ public record CreateBillerRequest(
         Integer timeoutSeconds,
 
         @Positive(message = "Callback wait seconds must be greater than 0")
-        Integer callbackWaitSeconds
+        Integer callbackWaitSeconds,
+
+        @Size(max = 500, message = "Reason cannot exceed 500 characters")
+        String reason
 ) {
+    public CreateBillerRequest(
+            String name,
+            String code,
+            String integrationType,
+            Integer timeoutSeconds,
+            Integer callbackWaitSeconds) {
+        this(name, code, integrationType, timeoutSeconds, callbackWaitSeconds, null);
+    }
 }

@@ -1,10 +1,17 @@
 package com.paylink.paylink_backend.fee;
 
+import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.FeeRule;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import com.paylink.paylink_backend.common.repository.FeeTierRepository;
+import com.paylink.paylink_backend.common.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.paylink.paylink_backend.common.entity.User;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -23,12 +30,30 @@ class FeeAdminControllerTest {
     void setUp() {
         feeRuleRepository = mock(FeeRuleRepository.class);
         feeTierRepository = mock(FeeTierRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
 
         controller = new FeeAdminController(
                 feeRuleRepository,
-                feeTierRepository
+                feeTierRepository,
+                userRepository,
+                mock(AuditService.class)
         );
+
+        User admin = new User();
+        admin.setUserId(1);
+        admin.setEmail("admin@paylink.local");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@paylink.local", null, List.of())
+        );
+        when(userRepository.findByEmail("admin@paylink.local"))
+                .thenReturn(Optional.of(admin));
     }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
 
     private FeeRule createFeeRule(Integer id, String ruleType) {
         FeeRule feeRule = new FeeRule();
