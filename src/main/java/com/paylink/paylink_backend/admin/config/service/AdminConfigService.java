@@ -7,6 +7,7 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -20,11 +21,12 @@ public class AdminConfigService {
     public static final String KEY_GLOBAL_MIN = "payment.global_min_amount";
     public static final String KEY_GLOBAL_MAX = "payment.global_max_amount";
     public static final String KEY_VELOCITY_MAX_PAYMENTS = "velocity.max_payments";
-    public static final String KEY_VELOCITY_WINDOW_MINUTES = "velocity.window_minutes";
-    public static final String KEY_VELOCITY_BLOCK_DURATION_MINUTES = "velocity.block_duration_minutes";
+    public static final String KEY_VELOCITY_WINDOW_SECONDS = "velocity.window_seconds";
+    public static final String KEY_VELOCITY_BLOCK_MINUTES = "velocity.block_minutes";
     public static final String KEY_BILLER_DEFAULT_TIMEOUT_SECONDS = "biller.default_timeout_seconds";
     public static final String KEY_RETRY_MAX_ATTEMPTS = "retry.unknown.max_attempts";
     public static final String KEY_RETRY_OFFSETS_MINUTES = "retry.unknown.offsets_minutes";
+    public static final String KEY_NOTIFICATION_MAX_RETRIES = "notification.max_retries";
     public static final String KEY_COMMISSION_AGENT_RATE = "commission.agent_rate";
     public static final String AUDIT_ACTION = "SYSTEM_CONFIG_UPDATED";
     public static final String AUDIT_ENTITY_TYPE = "SYSTEM_CONFIG";
@@ -38,10 +40,11 @@ public class AdminConfigService {
 
     private static final Set<String> POSITIVE_INT_KEYS = Set.of(
             KEY_VELOCITY_MAX_PAYMENTS,
-            KEY_VELOCITY_WINDOW_MINUTES,
-            KEY_VELOCITY_BLOCK_DURATION_MINUTES,
+            KEY_VELOCITY_WINDOW_SECONDS,
+            KEY_VELOCITY_BLOCK_MINUTES,
             KEY_BILLER_DEFAULT_TIMEOUT_SECONDS,
-            KEY_RETRY_MAX_ATTEMPTS
+            KEY_RETRY_MAX_ATTEMPTS,
+            KEY_NOTIFICATION_MAX_RETRIES
     );
 
     private static final Set<String> RATE_KEYS = Set.of(
@@ -81,7 +84,7 @@ public class AdminConfigService {
         String oldValue = config.getConfigValue();
         config.setConfigValue(trimmedValue);
         config.setUpdatedBy(adminUserId != null ? adminUserId.intValue() : null);
-        config.setUpdatedAt(LocalDateTime.now());
+        config.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
 
         SystemConfig saved = systemConfigRepository.save(config);
 

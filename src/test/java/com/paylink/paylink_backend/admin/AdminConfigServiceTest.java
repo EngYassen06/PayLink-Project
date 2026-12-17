@@ -14,7 +14,9 @@ import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.SystemConfig;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
+
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +44,7 @@ class AdminConfigServiceTest {
 
     @Test
     void updateConfig_validDailyBasicLimit_persistsTrimmedValueUpdatesTimestampAndLogsAudit() {
-        LocalDateTime before = LocalDateTime.now().minusSeconds(1);
+        LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1);
         SystemConfig basic = config("limit.daily.basic", "1000.00", "DECIMAL");
         SystemConfig verified = config("limit.daily.verified", "5000.00", "DECIMAL");
 
@@ -177,6 +179,22 @@ class AdminConfigServiceTest {
         SystemConfigResponse result = service.updateConfig("retry.unknown.offsets_minutes", " 2, 10, 30 ", ADMIN_ID);
 
         assertThat(result.configValue()).isEqualTo("2, 10, 30");
+    }
+
+    @Test
+    void updateConfig_velocityWindowBlockAndNotificationRetriesNonPositive_throwsIllegalArgument() {
+        for (String key : new String[]{
+                "velocity.window_seconds",
+                "velocity.block_minutes",
+                "notification.max_retries"
+        }) {
+            SystemConfig cfg = config(key, "10", "INTEGER");
+            when(systemConfigRepository.findById(key)).thenReturn(Optional.of(cfg));
+
+            assertThatThrownBy(() -> service.updateConfig(key, "0", ADMIN_ID))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("greater than 0");
+        }
     }
 
     private SystemConfig config(String key, String value, String type) {
