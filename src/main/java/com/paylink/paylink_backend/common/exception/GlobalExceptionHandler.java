@@ -10,6 +10,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -170,5 +171,20 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatus(
+            ResponseStatusException ex, HttpServletRequest request) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        String error = status != null ? status.getReasonPhrase() : ex.getStatusCode().toString();
+        String message = ex.getReason() != null ? ex.getReason() : ex.getMessage();
+        ErrorResponse body = new ErrorResponse(
+                ex.getStatusCode().value(),
+                error,
+                message,
+                request.getRequestURI()
+        );
+        return ResponseEntity.status(ex.getStatusCode()).body(body);
     }
 }

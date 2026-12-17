@@ -7,6 +7,7 @@ import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import com.paylink.paylink_backend.common.repository.FeeTierRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -135,12 +137,13 @@ public class FeeAdminController {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || authentication.getName() == null
                 || authentication.getName().isBlank()) {
-            throw new IllegalStateException("Authenticated admin user is required");
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Authenticated admin user not found");
         }
         return userRepository.findByEmail(authentication.getName())
                 .map(User::getUserId)
                 .map(Integer::longValue)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Authenticated admin user not found: " + authentication.getName()));
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Authenticated admin user not found"));
     }
 }

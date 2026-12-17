@@ -40,6 +40,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -414,15 +417,16 @@ class AuditCoverageTest {
     }
 
     @Test
-    void updateFee_withoutAuthenticatedAdmin_throwsIllegalState() {
+    void updateFee_withoutAuthenticatedAdmin_throwsUnauthorized() {
         SecurityContextHolder.clearContext();
 
-        assertThrows(
-                IllegalStateException.class,
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
                 () -> feeAdminController.updateFee(
                         new FeeUpdateRequest(5, new BigDecimal("4.00"), null, null, null))
         );
 
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
         verify(auditService, never()).log(any(), any(), any(), any(), any());
     }
 
