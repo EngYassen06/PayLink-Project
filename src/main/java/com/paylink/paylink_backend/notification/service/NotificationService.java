@@ -152,6 +152,7 @@ public class NotificationService {
                 );
 
         Notification notification;
+        int startAttempt = 1;
         if (existingOpt.isPresent()) {
             notification = existingOpt.get();
             if (notification.getStatus() == NotificationStatus.SENT
@@ -159,6 +160,12 @@ public class NotificationService {
                 log.debug("Notification already finalized ({}) for payment={} channel={}",
                         notification.getStatus(), payment.getId(), channel);
                 return;
+            }
+            if (notification.getId() != null) {
+                int existingCount = notificationAttemptRepository
+                        .findByNotificationIdOrderByAttemptNumberAsc(notification.getId())
+                        .size();
+                startAttempt = existingCount + 1;
             }
         } else {
             notification = new Notification();
@@ -171,8 +178,20 @@ public class NotificationService {
             notification = notificationRepository.save(notification);
         }
 
+        String missingRecipientError = validateRecipient(channel, user);
+        if (missingRecipientError != null) {
+            if (startAttempt <= maxAttempts) {
+                recordFailedAttempt(notification, startAttempt, missingRecipientError);
+            }
+            notification.setStatus(NotificationStatus.UNDELIVERED);
+            notificationRepository.save(notification);
+            log.warn("Marking {} notification UNDELIVERED for payment={}: {}",
+                    channel, payment.getId(), missingRecipientError);
+            return;
+        }
+
         boolean delivered = false;
-        for (int attemptNum = 1; attemptNum <= maxAttempts; attemptNum++) {
+        for (int attemptNum = startAttempt; attemptNum <= maxAttempts; attemptNum++) {
             NotificationAttempt attempt = new NotificationAttempt();
             attempt.setNotification(notification);
             attempt.setAttemptNumber(attemptNum);
@@ -195,6 +214,31 @@ public class NotificationService {
 
         notification.setStatus(delivered ? NotificationStatus.SENT : NotificationStatus.UNDELIVERED);
         notificationRepository.save(notification);
+    }
+
+    private String validateRecipient(NotificationChannel channel, User user) {
+        if (channel == NotificationChannel.SMS
+                && (user.getPhone() == null || user.getPhone().isBlank())) {
+            return "Missing recipient phone number for SMS notification";
+        }
+        if (channel == NotificationChannel.EMAIL
+                && (user.getEmail() == null || user.getEmail().isBlank())) {
+            return "Missing recipient email address for EMAIL notification";
+        }
+        return null;
+    }
+
+    private void recordFailedAttempt(
+            Notification notification,
+            int attemptNumber,
+            String errorDetail) {
+        NotificationAttempt attempt = new NotificationAttempt();
+        attempt.setNotification(notification);
+        attempt.setAttemptNumber(attemptNumber);
+        attempt.setAttemptedAt(Instant.now());
+        attempt.setOutcome(OUTCOME_FAILED);
+        attempt.setErrorDetail(truncate(errorDetail));
+        notificationAttemptRepository.save(attempt);
     }
 
     private String truncate(String value) {

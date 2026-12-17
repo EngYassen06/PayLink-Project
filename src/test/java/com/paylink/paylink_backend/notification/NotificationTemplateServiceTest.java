@@ -59,4 +59,20 @@ class NotificationTemplateServiceTest {
         assertTrue(rendered.body().startsWith("Your payment PAY-101"));
         assertTrue(rendered.body().contains("Unknown error"));
     }
+    @Test
+    void renderPaymentFailed_mapsInternalReasonCodeAndHandlesNullFields() {
+        User user = new User();
+        user.setFullName("Omar Ali");
+
+        PaymentFailedEvent event = new PaymentFailedEvent(
+                102L, 1L, null, null, "BILLER_REFUSED", Instant.now()
+        );
+
+        RenderedTemplate rendered = templateService.renderPaymentFailed(user, null, event);
+
+        assertEquals("PayLink Payment Failed", rendered.subject());
+        assertTrue(rendered.body().contains("PAY-102"));
+        assertTrue(rendered.body().contains("0 EGP to UNKNOWN_BILLER"));
+        assertTrue(rendered.body().contains("The biller refused the payment"));
+    }
 }

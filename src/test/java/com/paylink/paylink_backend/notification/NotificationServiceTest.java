@@ -344,4 +344,96 @@ class NotificationServiceTest {
         assertEquals(3, smsAttempts.size());
         assertTrue(smsAttempts.stream().allMatch(a -> a.getErrorDetail().length() == 500));
     }
+    @Test
+    void blankPhoneOrEmail_marksChannelUndeliveredWithoutCallingSender() {
+        customer.setPhone("  ");
+        customer.setEmail("");
+
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
+                100L, 1L, "ELECTRO", new BigDecimal("350.00"),
+                new BigDecimal("2.50"), "BILLER-REF-NO-CONTACT", Instant.now(), null, null
+        );
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(customer));
+        when(paymentRepository.findById(100L)).thenReturn(Optional.of(completedPayment));
+        when(notificationRepository.findByPaymentIdAndUserUserIdAndEventTypeAndChannel(
+                any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(notificationRepository.save(any(Notification.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.save(any(NotificationAttempt.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        notificationService.handlePaymentCompleted(event);
+
+        verify(smsSender, never()).send(any(NotificationMessage.class));
+        verify(emailSender, never()).send(any(NotificationMessage.class));
+        verify(pushSender, times(1)).send(any(NotificationMessage.class));
+
+        ArgumentCaptor<Notification> notifCaptor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(6)).save(notifCaptor.capture());
+
+        Map<NotificationChannel, NotificationStatus> finalStatuses = notifCaptor.getAllValues()
+                .stream()
+                .collect(Collectors.toMap(
+                        Notification::getChannel,
+                        Notification::getStatus,
+                        (first, second) -> second
+                ));
+        assertEquals(NotificationStatus.UNDELIVERED, finalStatuses.get(NotificationChannel.SMS));
+        assertEquals(NotificationStatus.UNDELIVERED, finalStatuses.get(NotificationChannel.EMAIL));
+        assertEquals(NotificationStatus.SENT, finalStatuses.get(NotificationChannel.PUSH));
+    }
+
+    @Test
+    void pendingNotificationRedelivery_continuesAttemptNumberFromExistingAttempts() {
+        Notification pendingSms = new Notification();
+        pendingSms.setId(77L);
+        pendingSms.setUser(customer);
+        pendingSms.setPayment(completedPayment);
+        pendingSms.setChannel(NotificationChannel.SMS);
+        pendingSms.setEventType("PAYMENT_COMPLETED");
+        pendingSms.setStatus(NotificationStatus.PENDING);
+
+        NotificationAttempt existingAttempt1 = new NotificationAttempt();
+        existingAttempt1.setNotification(pendingSms);
+        existingAttempt1.setAttemptNumber(1);
+        existingAttempt1.setOutcome("FAILED");
+
+        PaymentCompletedEvent event = new PaymentCompletedEvent(
+                100L, 1L, "ELECTRO", new BigDecimal("350.00"),
+                new BigDecimal("2.50"), "BILLER-REF-RESUME", Instant.now(), null, null
+        );
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(customer));
+        when(paymentRepository.findById(100L)).thenReturn(Optional.of(completedPayment));
+        when(notificationRepository.findByPaymentIdAndUserUserIdAndEventTypeAndChannel(
+                100L, 1, "PAYMENT_COMPLETED", NotificationChannel.SMS))
+                .thenReturn(Optional.of(pendingSms));
+        when(notificationRepository.findByPaymentIdAndUserUserIdAndEventTypeAndChannel(
+                100L, 1, "PAYMENT_COMPLETED", NotificationChannel.PUSH))
+                .thenReturn(Optional.empty());
+        when(notificationRepository.findByPaymentIdAndUserUserIdAndEventTypeAndChannel(
+                100L, 1, "PAYMENT_COMPLETED", NotificationChannel.EMAIL))
+                .thenReturn(Optional.empty());
+        when(attemptRepository.findByNotificationIdOrderByAttemptNumberAsc(77L))
+                .thenReturn(List.of(existingAttempt1));
+        when(notificationRepository.save(any(Notification.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.save(any(NotificationAttempt.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        notificationService.handlePaymentCompleted(event);
+
+        ArgumentCaptor<NotificationAttempt> attemptCaptor =
+                ArgumentCaptor.forClass(NotificationAttempt.class);
+        verify(attemptRepository, times(3)).save(attemptCaptor.capture());
+
+        NotificationAttempt resumedSmsAttempt = attemptCaptor.getAllValues().stream()
+                .filter(a -> a.getNotification().getChannel() == NotificationChannel.SMS)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(2, resumedSmsAttempt.getAttemptNumber());
+        assertEquals("SUCCESS", resumedSmsAttempt.getOutcome());
+        assertEquals(NotificationStatus.SENT, pendingSms.getStatus());
+    }
 }
