@@ -15,9 +15,10 @@ import com.paylink.paylink_backend.fraud.service.FraudService;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentCreationResult;
+import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
-import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentStatusHistoryResponse;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
@@ -30,12 +31,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.math.RoundingMode;
+
 @Service
 @AllArgsConstructor
 public class PaymentService {
@@ -93,11 +95,19 @@ public class PaymentService {
             InsufficientFundsException.class
     })
     public PaymentResponse createPayment(String idempotencyKey, PaymentRequest request, String email) {
+        return createPaymentWithStatus(idempotencyKey, request, email).response();
+    }
+
+    @Transactional(noRollbackFor = {
+            FraudCheckException.class,
+            InsufficientFundsException.class
+    })
+    public PaymentCreationResult createPaymentWithStatus(String idempotencyKey, PaymentRequest request, String email) {
         Optional<Payment> existingPayment =
                 paymentRepository.findByIdempotencyKeyAndCustomerEmail(idempotencyKey, email);
 
         if (existingPayment.isPresent()) {
-            return PaymentResponse.from(existingPayment.get());
+            return new PaymentCreationResult(PaymentResponse.from(existingPayment.get()), false);
         }
 
         User customer = userRepository.findByEmail(email)
@@ -131,7 +141,6 @@ public class PaymentService {
             feeAmount = BigDecimal.ZERO.setScale(2);
             totalAmount = request.billAmount().add(feeAmount);
         }
-
 
         Payment payment = new Payment();
         payment.setCustomer(customer);
@@ -208,7 +217,7 @@ public class PaymentService {
             payment.setNextActionAt(Instant.now().plusSeconds(60));
             paymentRepository.save(payment);
             recordStatusHistory(payment, "SentToBiller", "Unknown", "BILLER_TIMEOUT", null);
-            return PaymentResponse.from(payment);
+            return new PaymentCreationResult(PaymentResponse.from(payment), true);
         }
 
         if (response != null && "SUCCESS".equals(response.status())) {
@@ -257,7 +266,7 @@ public class PaymentService {
             recordStatusHistory(payment, "SentToBiller", "Unknown", "BILLER_TIMEOUT", null);
         }
 
-        return PaymentResponse.from(payment);
+        return new PaymentCreationResult(PaymentResponse.from(payment), true);
     }
 
     private void recordStatusHistory(

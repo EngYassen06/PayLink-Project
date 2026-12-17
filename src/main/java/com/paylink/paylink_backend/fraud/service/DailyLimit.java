@@ -8,6 +8,7 @@ import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import org.springframework.stereotype.Service;
 
+import java.time.ZoneId;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -15,6 +16,8 @@ import java.time.ZoneOffset;
 
 @Service
 public class DailyLimit extends FraudCheckHandler {
+    private static final ZoneId CAIRO_ZONE = ZoneId.of("Africa/Cairo");
+
     private final UserRepository userRepository;
     private final SystemConfigRepository systemConfigRepository;
     private final PaymentRepository paymentRepository;
@@ -39,7 +42,10 @@ public class DailyLimit extends FraudCheckHandler {
                 .orElseThrow(() -> new IllegalStateException("Missing config key: " + configKey));
 
         BigDecimal limit = new BigDecimal(systemConfig.getConfigValue());
-        LocalDateTime startOfDay = LocalDate.now(ZoneOffset.UTC).atStartOfDay();
+        LocalDateTime startOfDay = LocalDate.now(CAIRO_ZONE)
+                .atStartOfDay(CAIRO_ZONE)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
         BigDecimal spentToday = paymentRepository.sumDailyPayments(userId, startOfDay);
 
         if (spentToday.add(amount).compareTo(limit) > 0) {

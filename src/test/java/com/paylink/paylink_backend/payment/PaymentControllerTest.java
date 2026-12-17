@@ -1,12 +1,14 @@
 package com.paylink.paylink_backend.payment;
 
-import com.paylink.paylink_backend.auth.JwtService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.paylink.paylink_backend.auth.JwtService;
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.BillerService;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.User;
+import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.payment.controller.PaymentController;
+import com.paylink.paylink_backend.payment.dtos.PaymentCreationResult;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.service.PaymentService;
@@ -93,8 +95,8 @@ class PaymentControllerTest {
                 Map.of()
         );
 
-        when(paymentService.createPayment(eq(IDEMPOTENCY_KEY), any(PaymentRequest.class), eq(EMAIL)))
-                .thenReturn(sampleResponse);
+        when(paymentService.createPaymentWithStatus(eq(IDEMPOTENCY_KEY), any(PaymentRequest.class), eq(EMAIL)))
+                .thenReturn(new PaymentCreationResult(sampleResponse, true));
 
         mockMvc.perform(post("/api/payments")
                         .header("Idempotency-Key", IDEMPOTENCY_KEY)
@@ -104,6 +106,72 @@ class PaymentControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.paymentReference").value("PAY-12345"))
                 .andExpect(jsonPath("$.status").value("Completed"));
+    }
+
+    @Test
+    void createPayment_duplicateIdempotencyKey_returns200Ok() throws Exception {
+        PaymentRequest request = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of()
+        );
+
+        when(paymentService.createPaymentWithStatus(eq(IDEMPOTENCY_KEY), any(PaymentRequest.class), eq(EMAIL)))
+                .thenReturn(new PaymentCreationResult(sampleResponse, false));
+
+        mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentReference").value("PAY-12345"))
+                .andExpect(jsonPath("$.status").value("Completed"));
+    }
+
+    @Test
+    void createPayment_fraudCheckFails_returns422UnprocessableEntity() throws Exception {
+        PaymentRequest request = new PaymentRequest(
+                10,
+                new BigDecimal("6000.00"),
+                null,
+                Map.of()
+        );
+
+        when(paymentService.createPaymentWithStatus(eq(IDEMPOTENCY_KEY), any(PaymentRequest.class), eq(EMAIL)))
+                .thenThrow(new FraudCheckException("DAILY_LIMIT_EXCEEDED", "Payment exceeds the daily limit of 5000"));
+
+        mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error").value("DAILY_LIMIT_EXCEEDED"))
+                .andExpect(jsonPath("$.message").value("Payment exceeds the daily limit of 5000"));
+    }
+
+    @Test
+    void createPayment_illegalState_returns409Conflict() throws Exception {
+        PaymentRequest request = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of()
+        );
+
+        when(paymentService.createPaymentWithStatus(eq(IDEMPOTENCY_KEY), any(PaymentRequest.class), eq(EMAIL)))
+                .thenThrow(new IllegalStateException("Invalid payment state transition"));
+
+        mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.message").value("Invalid payment state transition"));
     }
 
     @Test
