@@ -13,8 +13,8 @@ import com.paylink.paylink_backend.admin.config.dto.SystemConfigResponse;
 import com.paylink.paylink_backend.admin.config.dto.UpdateSystemConfigRequest;
 import com.paylink.paylink_backend.admin.config.service.AdminConfigService;
 import com.paylink.paylink_backend.common.entity.User;
+import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.UserRepository;
-import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -26,6 +26,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.server.ResponseStatusException;
 
 class AdminConfigControllerTest {
 
@@ -104,14 +105,14 @@ class AdminConfigControllerTest {
     }
 
     @Test
-    void updateConfig_unknownKey_throwsEntityNotFoundException() {
+    void updateConfig_unknownKey_throwsResourceNotFoundException() {
         UpdateSystemConfigRequest request = new UpdateSystemConfigRequest("100.00");
 
         when(adminConfigService.updateConfig("unknown.key", "100.00", 1L))
-                .thenThrow(new EntityNotFoundException("System config not found: unknown.key"));
+                .thenThrow(new ResourceNotFoundException("System config not found: unknown.key"));
 
         assertThrows(
-                EntityNotFoundException.class,
+                ResourceNotFoundException.class,
                 () -> controller.updateConfig("unknown.key", request)
         );
     }
@@ -130,17 +131,33 @@ class AdminConfigControllerTest {
     }
 
     @Test
-    void updateConfig_authenticatedAdminNotFound_throwsIllegalStateException() {
+    void updateConfig_authenticatedAdminNotFound_throwsUnauthorized() {
         when(userRepository.findByEmail("admin@paylink.local"))
                 .thenReturn(Optional.empty());
 
         UpdateSystemConfigRequest request = new UpdateSystemConfigRequest("2500.00");
 
-        assertThrows(
-                IllegalStateException.class,
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
                 () -> controller.updateConfig("limit.daily.basic", request)
         );
 
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        verify(adminConfigService, never()).updateConfig("limit.daily.basic", "2500.00", 1L);
+    }
+
+    @Test
+    void updateConfig_missingAuthentication_throwsUnauthorized() {
+        SecurityContextHolder.clearContext();
+
+        UpdateSystemConfigRequest request = new UpdateSystemConfigRequest("2500.00");
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.updateConfig("limit.daily.basic", request)
+        );
+
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
         verify(adminConfigService, never()).updateConfig("limit.daily.basic", "2500.00", 1L);
     }
 }
