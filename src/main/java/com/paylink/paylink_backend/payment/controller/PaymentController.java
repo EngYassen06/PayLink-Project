@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.payment.controller;
 
+import com.paylink.paylink_backend.payment.dtos.PaymentCreationResult;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.service.PaymentService;
@@ -16,14 +17,21 @@ import java.util.List;
 @RequestMapping("/api/payments")
 @AllArgsConstructor
 public class PaymentController {
-     private final PaymentService paymentService;
+    private final PaymentService paymentService;
 
     @PostMapping
-    public ResponseEntity<PaymentResponse> createPayment(@RequestHeader("Idempotency-Key") String idempotencyKey,
-                                                         @Valid @RequestBody PaymentRequest request,
-                                                         Authentication authentication
+    public ResponseEntity<PaymentResponse> createPayment(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PaymentRequest request,
+            Authentication authentication
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(paymentService.createPayment(idempotencyKey, request, authentication.getName()));
+        PaymentCreationResult result = paymentService.createPaymentWithStatus(
+                idempotencyKey,
+                request,
+                authentication.getName()
+        );
+        HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(result.response());
     }
 
     @GetMapping("/{paymentReference}")
