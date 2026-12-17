@@ -3,6 +3,7 @@ package com.paylink.paylink_backend.integration;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.time.Duration;
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -144,11 +145,8 @@ public class AquaCoAdapter implements BillerAdapter {
             String responseXml = postSoap(xml);
             Document document = parse(responseXml);
             if (hasFault(document)) {
-                String reason = faultString(document);
-                if (reason.contains("No payment") || reason.contains("not found")) {
-                    return response("FAILED", paymentRef, reason);
-                }
-                return response("FAILED", paymentRef, reason);
+                return response("UNKNOWN", paymentRef,
+                        "AquaCo status lookup fault: " + faultString(document));
             }
             Element response = firstElement(document, "GetPaymentStatusResponse");
             if (response == null) {
@@ -161,16 +159,8 @@ public class AquaCoAdapter implements BillerAdapter {
             }
             return response("UNKNOWN", paymentRef, "AquaCo status is " + status);
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError()) {
-                try {
-                    return response("FAILED", paymentRef,
-                            faultString(parse(ex.getResponseBodyAsString())));
-                } catch (Exception ignored) {
-                    return response("FAILED", paymentRef, ex.getResponseBodyAsString());
-                }
-            }
             return response("UNKNOWN", paymentRef,
-                    "AquaCo returned HTTP " + ex.getStatusCode().value());
+                    "AquaCo status lookup returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
             return response("UNKNOWN", paymentRef, ex.getMessage());
         } catch (Exception ex) {
@@ -237,6 +227,13 @@ public class AquaCoAdapter implements BillerAdapter {
     private static Document parse(String xml) throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
         return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
     }
 

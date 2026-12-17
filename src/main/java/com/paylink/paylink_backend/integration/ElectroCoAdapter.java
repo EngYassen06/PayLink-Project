@@ -118,14 +118,13 @@ public class ElectroCoAdapter implements BillerAdapter {
             if ("FAILED".equalsIgnoreCase(response.status())) {
                 return response("FAILED", response.paymentRef(), response.message());
             }
-            return response("ACCEPTED", response.paymentRef(), response.message());
-        } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError()) {
-                return response("FAILED", paymentRef,
-                        readableError(ex.getResponseBodyAsString(), "ElectroCo status rejected"));
+            if ("PENDING".equalsIgnoreCase(response.status())) {
+                return response("ACCEPTED", response.paymentRef(), response.message());
             }
+            return response("UNKNOWN", response.paymentRef(), response.message());
+        } catch (RestClientResponseException ex) {
             return response("UNKNOWN", paymentRef,
-                    "ElectroCo returned HTTP " + ex.getStatusCode().value());
+                    "ElectroCo status lookup returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
             return response("UNKNOWN", paymentRef, ex.getMessage());
         }

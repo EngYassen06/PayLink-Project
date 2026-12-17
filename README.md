@@ -67,7 +67,7 @@ The app listens on port 8080 inside the container and is published on 8085.
 
 ### Run without Docker
 
-Start a MySQL 8 instance with the `paylink` database, then:
+Start MySQL 8 with the `paylink` database and RabbitMQ before launching locally. The app connects to both on localhost by default; without RabbitMQ, `/actuator/health` can return `503` because the RabbitMQ health indicator reports the broker as unavailable. Docker Compose starts both dependencies with the app.
 
 ```bash
 ./mvnw spring-boot:run

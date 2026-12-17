@@ -10,6 +10,9 @@ import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
+import com.paylink.paylink_backend.integration.BillerAdapterFactory;
+import com.paylink.paylink_backend.integration.BillerGatewayImpl;
+import com.paylink.paylink_backend.integration.ElectroCoAdapter;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -24,10 +27,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import com.sun.net.httpserver.HttpServer;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -193,6 +201,58 @@ class UnknownPaymentRetryServiceTest {
         verify(walletService, never()).captureHold(any());
         verify(walletService, never()).releaseHold(any());
         verify(outboxEventRepository, never()).save(any());
+    }
+
+    @Test
+    void twelveSecondBillerResponseLeavesPaymentUnknownWithoutReleasingHold() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/payments", exchange -> {
+            try {
+                Thread.sleep(12_000);
+                byte[] body = """
+                        {"paymentRef":"PAY-REF-11","status":"SUCCESS","message":"paid"}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+
+        BillerGateway actualGateway = new BillerGatewayImpl(new BillerAdapterFactory(List.of(
+                new ElectroCoAdapter("http://127.0.0.1:" + server.getAddress().getPort())
+        )));
+        UnknownPaymentRetryService service = new UnknownPaymentRetryService(
+                actualGateway,
+                paymentRepository,
+                paymentStatusHistoryRepository,
+                outboxEventRepository,
+                systemConfigRepository,
+                walletService,
+                objectMapper
+        );
+        Payment payment = buildUnknownPayment(11L, 0);
+        when(paymentRepository.findQueryInfo(11L))
+                .thenReturn(Optional.of(new BillerQueryInfo("PAY-REF-11", "ELECTROCO")));
+        when(paymentRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(payment));
+        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty());
+
+        try {
+            BillerAdapter.BillerPayResponse response = service.queryBiller(11L);
+            assertEquals("UNKNOWN", response.status());
+            service.applyResult(11L, response);
+        } finally {
+            server.stop(0);
+        }
+
+        assertEquals("Unknown", payment.getStatus());
+        assertEquals(1, payment.getRetryCount());
+        verify(walletService, never()).releaseHold("PAY-REF-11");
+        verify(walletService, never()).captureHold("PAY-REF-11");
     }
 
     @Test

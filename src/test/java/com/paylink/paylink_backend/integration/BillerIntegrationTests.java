@@ -96,6 +96,14 @@ class BillerIntegrationTests {
                             </soap:Envelope>
                             """);
                 }
+            } else if (request.contains("PL-UNKNOWN")) {
+                sendXml(exchange, 404, """
+                        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                          <soap:Body><soap:Fault>
+                            <faultstring>No payment found</faultstring>
+                          </soap:Fault></soap:Body>
+                        </soap:Envelope>
+                        """);
             } else {
                 sendXml(exchange, 200, """
                         <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -132,7 +140,25 @@ class BillerIntegrationTests {
 
         BillerAdapter.BillerPayResponse status = adapter.queryStatus("PL-WTR-1");
         assertEquals("SUCCESS", status.status());
+        assertEquals("UNKNOWN", adapter.queryStatus("PL-UNKNOWN").status());
 
+        server.stop(0);
+    }
+
+    @Test
+    void electroCoUnexpectedStatusAndLookupFailureAreUnknown() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/payments", exchange ->
+                sendJson(exchange, 200,
+                        "{\"paymentRef\":\"PL-1\",\"status\":\"CANCELLED\"}")
+        );
+        server.start();
+
+        ElectroCoAdapter adapter = new ElectroCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                RestClient.create()
+        );
+        assertEquals("UNKNOWN", adapter.queryStatus("PL-1").status());
         server.stop(0);
     }
 

@@ -114,13 +114,8 @@ public class TopUpNetAdapter implements BillerAdapter {
             }
             return response("UNKNOWN", response.paymentRef(), response.message());
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError()) {
-                return response("FAILED", paymentRef,
-                        readableError(ex.getResponseBodyAsString(),
-                                "TopUpNet status rejected"));
-            }
             return response("UNKNOWN", paymentRef,
-                    "TopUpNet returned HTTP " + ex.getStatusCode().value());
+                    "TopUpNet status lookup returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
             return response("UNKNOWN", paymentRef, ex.getMessage());
         }

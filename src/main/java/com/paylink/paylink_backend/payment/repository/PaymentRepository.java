@@ -33,6 +33,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.paymentReference = :paymentReference")
+    Optional<Payment> findByPaymentReferenceForUpdate(@Param("paymentReference") String paymentReference);
     Optional<Payment> findByPaymentReference(String paymentReference);
     @Query("SELECT new com.paylink.paylink_backend.payment.repository.BillerQueryInfo(p.paymentReference, b.code) " +
             "FROM Payment p JOIN p.service s JOIN s.biller b " +

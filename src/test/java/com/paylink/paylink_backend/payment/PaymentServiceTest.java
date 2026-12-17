@@ -8,12 +8,19 @@ import com.paylink.paylink_backend.common.repository.*;
 import com.paylink.paylink_backend.fee.FeeBreakdown;
 import com.paylink.paylink_backend.fee.FeeService;
 import com.paylink.paylink_backend.fraud.service.FraudService;
+import com.paylink.paylink_backend.integration.AquaCoAdapter;
+import com.paylink.paylink_backend.integration.BillerAdapter;
+import com.paylink.paylink_backend.integration.BillerAdapterFactory;
 import com.paylink.paylink_backend.integration.BillerGateway;
+import com.paylink.paylink_backend.integration.BillerGatewayImpl;
+import com.paylink.paylink_backend.integration.ElectroCoAdapter;
+import com.paylink.paylink_backend.integration.TopUpNetAdapter;
 import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
+import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -28,13 +35,20 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -89,16 +103,26 @@ class PaymentServiceTest {
         FeeRule feeRule = new FeeRule();
         billerService.setFeeRule(feeRule);
 
+        ServiceInputField field = new ServiceInputField();
+        field.setId(100);
+        field.setService(billerService);
+        field.setFieldKey("meter_number");
+        field.setLabel("Meter number");
+        field.setIsRequired(true);
+        field.setIsActive(true);
+        billerService.setInputFields(List.of(field));
+        lenient().when(serviceInputFieldRepository.findById(100)).thenReturn(Optional.of(field));
+
         request = new PaymentRequest(
                 10,
                 new BigDecimal("350.00"),
                 null,
-                Map.of()
+                Map.of(100, "MTR-1001")
         );
     }
 
     private void stubCommonSetup() {
-        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
+        lenient().when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
                 .thenReturn(Optional.empty());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(customer));
         when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
@@ -207,6 +231,23 @@ class PaymentServiceTest {
     }
 
     @Test
+    void createPayment_missingRequiredBillerInputIsRejectedBeforeHoldingFunds() {
+        stubCommonSetup();
+        PaymentRequest missingInput = new PaymentRequest(
+                10,
+                new BigDecimal("350.00"),
+                null,
+                Map.of()
+        );
+
+        assertThrows(IllegalArgumentException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, missingInput, EMAIL));
+
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
     void createPayment_duplicateIdempotencyKey_returnsExistingWithoutRecharging() {
         Payment existing = new Payment();
         existing.setId(55L);
@@ -277,7 +318,7 @@ class PaymentServiceTest {
                 10,
                 new BigDecimal("350.00"),
                 null,
-                Map.of(),
+                Map.of(100, "MTR-1001"),
                 2
         );
 
@@ -325,7 +366,7 @@ class PaymentServiceTest {
                 10,
                 new BigDecimal("350.00"),
                 null,
-                Map.of(),
+                Map.of(100, "MTR-1001"),
                 999
         );
 
@@ -448,7 +489,7 @@ class PaymentServiceTest {
                 10,
                 new BigDecimal("350.00"),
                 null,
-                Map.of(),
+                Map.of(100, "MTR-1001"),
                 3
         );
 
@@ -475,6 +516,152 @@ class PaymentServiceTest {
 
         verify(paymentStatusHistoryRepository)
                 .findByPaymentIdOrderByChangedAt(203L);
+    }
+
+    @Test
+    void createPaymentSendsBillerRequiredInputToEachRealAdapter() throws IOException {
+        stubCommonHappySetup();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> electroBody = new AtomicReference<>();
+        AtomicReference<String> aquaBody = new AtomicReference<>();
+        AtomicReference<String> topUpBody = new AtomicReference<>();
+        server.createContext("/api/v1/payments", exchange -> {
+            electroBody.set(readBody(exchange));
+            sendResponse(exchange, 200, "application/json", """
+                    {"paymentRef":"PAY-REF","meterNumber":"MTR-123",
+                     "status":"SUCCESS","message":"paid"}
+                    """);
+        });
+        server.createContext("/ws/water", exchange -> {
+            aquaBody.set(readBody(exchange));
+            sendResponse(exchange, 200, "application/xml", """
+                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                      <soap:Body><PayWaterBillResponse>
+                        <paymentRef>PAY-REF</paymentRef><status>PAID</status>
+                        <message>paid</message>
+                      </PayWaterBillResponse></soap:Body>
+                    </soap:Envelope>
+                    """);
+        });
+        server.createContext("/api/v1/topups", exchange -> {
+            topUpBody.set(readBody(exchange));
+            sendResponse(exchange, 202, "application/json", """
+                    {"paymentRef":"PAY-REF","status":"PENDING",
+                     "message":"accepted","callbackDelivered":false}
+                    """);
+        });
+        server.start();
+
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        BillerGateway actualGateway = new BillerGatewayImpl(new BillerAdapterFactory(List.of(
+                new ElectroCoAdapter(baseUrl, RestClient.create()),
+                new AquaCoAdapter(baseUrl, RestClient.create()),
+                new TopUpNetAdapter(baseUrl, "http://localhost/api/callbacks/topupnet",
+                        RestClient.create())
+        )));
+        PaymentService service = new PaymentService(
+                paymentRepository,
+                paymentInputValueRepository,
+                outboxEventRepository,
+                paymentStatusHistoryRepository,
+                fraudService,
+                walletService,
+                userRepository,
+                walletRepository,
+                billerServiceRepository,
+                promotionRepository,
+                actualGateway,
+                feeService,
+                serviceInputFieldRepository,
+                objectMapper
+        );
+
+        Biller biller = billerService.getBiller();
+        ServiceInputField field = billerService.getInputFields().get(0);
+        biller.setCode("ELECTROCO");
+        field.setFieldKey("meter_number");
+        PaymentResponse electroResult = service.createPayment(
+                "electro-input",
+                new PaymentRequest(10, new BigDecimal("350.00"), null,
+                        Map.of(100, "MTR-123")),
+                EMAIL
+        );
+        assertEquals("Completed", electroResult.status());
+        assertTrue(electroBody.get().contains("\"meterNumber\":\"MTR-123\""));
+
+        biller.setCode("AQUACO");
+        field.setFieldKey("bill_id");
+        PaymentResponse aquaResult = service.createPayment(
+                "aqua-input",
+                new PaymentRequest(10, new BigDecimal("350.00"), null,
+                        Map.of(100, "AQ-BILL-123")),
+                EMAIL
+        );
+        assertEquals("Completed", aquaResult.status());
+        assertTrue(aquaBody.get().contains("<billId>AQ-BILL-123</billId>"));
+
+        biller.setCode("TOPUPNET");
+        field.setFieldKey("phone_number");
+        PaymentResponse topUpResult = service.createPayment(
+                "topup-input",
+                new PaymentRequest(10, new BigDecimal("350.00"), null,
+                        Map.of(100, "01012345678")),
+                EMAIL
+        );
+        assertEquals("Unknown", topUpResult.status());
+        assertTrue(topUpBody.get().contains("\"phoneNumber\":\"01012345678\""));
+        server.stop(0);
+    }
+
+    @Test
+    void topUpNetCallbackCompletesOnceAndIgnoresDuplicate() {
+        billerService.getBiller().setCode("TOPUPNET");
+        Payment payment = new Payment();
+        payment.setId(300L);
+        payment.setPaymentReference("PAY-TOPUP-300");
+        payment.setStatus("SentToBiller");
+        payment.setBillAmount(new BigDecimal("50.00"));
+        payment.setFeeAmount(new BigDecimal("1.00"));
+        payment.setCustomer(customer);
+        payment.setService(billerService);
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-300"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest callback = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-300",
+                "01012345678",
+                "VODAFONE",
+                new BigDecimal("50.00"),
+                "EGP",
+                "success",
+                null,
+                Instant.now()
+        );
+
+        paymentService.processTopUpNetCallback(callback);
+        paymentService.processTopUpNetCallback(callback);
+
+        assertEquals("Completed", payment.getStatus());
+        verify(walletService, times(1)).captureHold("PAY-TOPUP-300");
+        verify(walletService, never()).releaseHold(anyString());
+        verify(outboxEventRepository, times(1)).save(any(OutboxEvent.class));
+    }
+
+    private static String readBody(HttpExchange exchange) throws IOException {
+        return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    private static void sendResponse(
+            HttpExchange exchange,
+            int status,
+            String contentType,
+            String body
+    ) throws IOException {
+        byte[] response = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, response.length);
+        exchange.getResponseBody().write(response);
+        exchange.close();
     }
 
     private Payment createLookupPayment(Long id, String reference) {
@@ -522,7 +709,7 @@ class PaymentServiceTest {
                 10,
                 new BigDecimal("350.00"),
                 null,
-                Map.of()
+                Map.of(100, "MTR-1001")
         );
 
         when(promotionRepository

@@ -19,6 +19,7 @@ import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentStatusHistoryResponse;
+import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -26,6 +27,8 @@ import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryReposi
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
 import com.paylink.paylink_backend.wallet.WalletService;
 import lombok.AllArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +43,8 @@ import java.util.UUID;
 @Service
 @AllArgsConstructor
 public class PaymentService {
+
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     private final PaymentRepository paymentRepository;
     private final PaymentInputValueRepository paymentInputValueRepository;
@@ -117,6 +122,7 @@ public class PaymentService {
 
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
+        String customerReference = getRequiredCustomerReference(service, request.inputValues());
 
         User agent = null;
         if (request.agentId() != null) {
@@ -215,7 +221,7 @@ public class PaymentService {
                     payment.getId(),
                     payment.getPaymentReference(),
                     service.getBiller().getCode(),
-                    String.valueOf(customer.getUserId()),
+                    customerReference,
                     payment.getBillAmount()
             ));
         } catch (Exception ex) {
@@ -276,6 +282,67 @@ public class PaymentService {
         }
 
         return new PaymentCreationResult(PaymentResponse.from(payment), true);
+    }
+
+    @Transactional
+    public void processTopUpNetCallback(TopUpNetCallbackRequest callback) {
+        if (!"success".equals(callback.status()) && !"failed".equals(callback.status())) {
+            throw new IllegalArgumentException("Callback status must be success or failed");
+        }
+
+        Payment payment = paymentRepository
+                .findByPaymentReferenceForUpdate(callback.paymentRef())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found for reference: " + callback.paymentRef()));
+        if (!"TOPUPNET".equalsIgnoreCase(payment.getService().getBiller().getCode())) {
+            throw new IllegalArgumentException("Callback payment is not for TopUpNet");
+        }
+        if (callback.amount().compareTo(payment.getBillAmount()) != 0) {
+            throw new IllegalArgumentException("Callback amount does not match payment amount");
+        }
+
+        String currentStatus = payment.getStatus();
+        if (!"SentToBiller".equals(currentStatus) && !"Unknown".equals(currentStatus)) {
+            log.info("Ignoring duplicate TopUpNet callback for paymentRef={} status={}",
+                    callback.paymentRef(), currentStatus);
+            return;
+        }
+
+        payment.setBillerReference(callback.paymentRef());
+        payment.setUpdatedAt(Instant.now());
+        if ("success".equals(callback.status())) {
+            PaymentStateFactory.from(currentStatus).complete(payment);
+            payment.setNextActionAt(null);
+            paymentRepository.save(payment);
+            recordStatusHistory(payment, currentStatus, "Completed", "TOPUPNET_CALLBACK_SUCCESS", null);
+            walletService.captureHold(payment.getPaymentReference());
+
+            if (payment.getAgent() != null) {
+                BigDecimal commissionRate = new BigDecimal("0.40");
+                BigDecimal commissionAmount = payment.getFeeAmount()
+                        .multiply(commissionRate)
+                        .setScale(4, RoundingMode.HALF_UP);
+                payment.setCommissionRate(commissionRate);
+                payment.setCommissionAmount(commissionAmount);
+                paymentRepository.save(payment);
+            }
+            recordCompletedOutboxEvent(payment);
+            return;
+        }
+
+        PaymentStateFactory.from(currentStatus).fail(payment);
+        payment.setFailureCode("BILLER_REFUSED");
+        payment.setFailureMessage(callback.failureReason());
+        payment.setNextActionAt(null);
+        paymentRepository.save(payment);
+        recordStatusHistory(payment, currentStatus, "Failed", "TOPUPNET_CALLBACK_FAILED", null);
+        walletService.releaseHold(payment.getPaymentReference());
+
+        PaymentStateFactory.from(payment.getStatus()).refund(payment);
+        payment.setUpdatedAt(Instant.now());
+        paymentRepository.save(payment);
+        recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
+        recordFailedOutboxEvent(payment, "BILLER_REFUSED");
     }
 
     private void recordStatusHistory(
@@ -374,5 +441,25 @@ public class PaymentService {
 
             paymentInputValueRepository.save(inputValue);
         }
+    }
+
+    private String getRequiredCustomerReference(
+            BillerService service,
+            Map<Integer, String> inputValues
+    ) {
+        ServiceInputField requiredField = service.getInputFields().stream()
+                .filter(field -> Boolean.TRUE.equals(field.getIsRequired())
+                        && Boolean.TRUE.equals(field.getIsActive()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "No required customer reference field is configured for this service"));
+        String customerReference = inputValues == null
+                ? null
+                : inputValues.get(requiredField.getId());
+        if (customerReference == null || customerReference.isBlank()) {
+            throw new IllegalArgumentException(
+                    requiredField.getLabel() + " is required");
+        }
+        return customerReference.trim();
     }
 }
