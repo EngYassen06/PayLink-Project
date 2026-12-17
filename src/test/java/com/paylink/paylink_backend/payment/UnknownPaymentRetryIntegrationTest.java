@@ -7,10 +7,14 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import com.paylink.paylink_backend.fraud.service.FraudService;
 import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
+import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
+import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
+import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryWorker;
 import com.paylink.paylink_backend.wallet.TopUpRequest;
 import com.paylink.paylink_backend.wallet.WalletService;
@@ -22,11 +26,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -52,10 +58,16 @@ class UnknownPaymentRetryIntegrationTest {
     private UnknownPaymentRetryWorker worker;
 
     @Autowired
+    private PaymentService paymentService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private BillerGateway billerGateway;
+
+    @MockitoBean
+    private FraudService fraudService;
 
     @Test
     void retryUnknownPayment_whenBillerReturnsSuccess_completesIdempotentlyOnSecondRun() {
@@ -150,6 +162,50 @@ class UnknownPaymentRetryIntegrationTest {
         WalletSummaryResponse finalWallet = walletService.getWalletSummary(userId);
         assertEquals(0, BigDecimal.ZERO.compareTo(finalWallet.heldBalance()));
         assertEquals(0, new BigDecimal("500.00").compareTo(finalWallet.availableBalance()));
+    }
+
+    @Test
+    void aquaCoPaymentUsesBillIdFromFlywaySeedAndDispatches() {
+        Integer userId = createTestCustomer();
+        User customer = userRepository.findById(userId).orElseThrow();
+        walletService.topUp(
+                userId,
+                new TopUpRequest(new BigDecimal("500.00"), TopUpMethod.SIMULATED_CARD, null)
+        );
+
+        Integer serviceId = jdbcTemplate.queryForObject(
+                "SELECT service_id FROM biller_service WHERE code = 'WATER_BILL'",
+                Integer.class
+        );
+        Integer billIdFieldId = jdbcTemplate.queryForObject(
+                "SELECT f.field_id FROM service_input_field f "
+                        + "JOIN biller_service s ON s.service_id = f.service_id "
+                        + "JOIN biller b ON b.biller_id = s.biller_id "
+                        + "WHERE b.code = 'AQUACO' AND s.code = 'WATER_BILL' "
+                        + "AND f.field_key = 'billId' AND f.is_required = 1 AND f.is_active = 1",
+                Integer.class
+        );
+        when(billerGateway.pay(any())).thenReturn(
+                new BillerAdapter.BillerPayResponse("SUCCESS", "AQUA-REF-IT", "paid")
+        );
+
+        PaymentResponse response = paymentService.createPayment(
+                "aqua-seed-" + UUID.randomUUID(),
+                new PaymentRequest(
+                        serviceId,
+                        new BigDecimal("100.00"),
+                        null,
+                        Map.of(billIdFieldId, "AQ-BILL-IT-1")
+                ),
+                customer.getEmail()
+        );
+
+        assertEquals("Completed", response.status());
+        ArgumentCaptor<BillerAdapter.BillerPayRequest> dispatchedRequest =
+                ArgumentCaptor.forClass(BillerAdapter.BillerPayRequest.class);
+        verify(billerGateway).pay(dispatchedRequest.capture());
+        assertEquals("AQUACO", dispatchedRequest.getValue().billerCode());
+        assertEquals("AQ-BILL-IT-1", dispatchedRequest.getValue().customerReference());
     }
 
     private Integer createTestCustomer() {

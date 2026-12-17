@@ -7,8 +7,6 @@ import com.paylink.mocks.toupnet.dtos.TopUpResponse;
 import com.paylink.mocks.toupnet.models.TopUpTransaction;
 import com.paylink.mocks.toupnet.repositories.TopUpRepository;
 import org.springframework.stereotype.Service;
-import org.springframework.http.MediaType;
-import org.springframework.web.client.RestClient;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -17,7 +15,6 @@ public class TopUpService {
 
     private final TopUpRepository topUpRepository;
     private final TopUpAsyncWorker asyncWorker;
-    private final RestClient restClient = RestClient.create();
 
     public TopUpService(TopUpRepository topUpRepository, TopUpAsyncWorker asyncWorker) {
         this.topUpRepository = topUpRepository;
@@ -65,12 +62,7 @@ public class TopUpService {
             throw new ConflictException("Transaction has no final callback result to replay");
         }
 
-        restClient.post()
-                .uri(tx.getCallbackUrl())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(tx.getCallbackPayload())
-                .retrieve()
-                .toBodilessEntity();
+        asyncWorker.replayCallback(tx);
     }
 
     private String detectOperator(String phone) {

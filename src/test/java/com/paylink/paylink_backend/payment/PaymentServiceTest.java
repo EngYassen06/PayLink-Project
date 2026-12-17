@@ -27,6 +27,8 @@ import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.wallet.WalletService;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -54,7 +56,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class PaymentServiceTest {
 
     @Mock private PaymentRepository paymentRepository;
@@ -95,7 +97,7 @@ class PaymentServiceTest {
 
         Biller biller = new Biller();
         biller.setId(5);
-        biller.setCode("ELECTRO");
+        biller.setCode("ELECTROCO");
 
         billerService = new BillerService();
         billerService.setBiller(biller);
@@ -590,7 +592,7 @@ class PaymentServiceTest {
         assertTrue(electroBody.get().contains("\"meterNumber\":\"MTR-123\""));
 
         biller.setCode("AQUACO");
-        field.setFieldKey("bill_id");
+        field.setFieldKey("billId");
         PaymentResponse aquaResult = service.createPayment(
                 "aqua-input",
                 new PaymentRequest(10, new BigDecimal("350.00"), null,
@@ -614,7 +616,7 @@ class PaymentServiceTest {
     }
 
     @Test
-    void topUpNetCallbackCompletesOnceAndIgnoresDuplicate() {
+    void topUpNetCallbackCompletesOnceAndIgnoresDuplicate(CapturedOutput output) {
         billerService.getBiller().setCode("TOPUPNET");
         Payment payment = new Payment();
         payment.setId(300L);
@@ -645,6 +647,9 @@ class PaymentServiceTest {
         verify(walletService, times(1)).captureHold("PAY-TOPUP-300");
         verify(walletService, never()).releaseHold(anyString());
         verify(outboxEventRepository, times(1)).save(any(OutboxEvent.class));
+        assertTrue(output.getOut().contains(
+                "Ignoring duplicate TopUpNet callback for paymentRef=PAY-TOPUP-300"
+        ));
     }
 
     private static String readBody(HttpExchange exchange) throws IOException {

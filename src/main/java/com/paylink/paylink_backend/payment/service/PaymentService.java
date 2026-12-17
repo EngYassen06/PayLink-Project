@@ -36,6 +36,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -436,6 +437,7 @@ public class PaymentService {
             inputValue.setId(id);
             inputValue.setPayment(payment);
             inputValue.setServiceInputField(field);
+            inputValue.setService(payment.getService());
             inputValue.setValue(value);
             inputValue.setCreatedAt(now);
 
@@ -447,12 +449,22 @@ public class PaymentService {
             BillerService service,
             Map<Integer, String> inputValues
     ) {
+        String expectedFieldKey = switch (service.getBiller().getCode().toUpperCase(Locale.ROOT)) {
+            case "ELECTROCO" -> "meter_number";
+            case "AQUACO" -> "billId";
+            case "TOPUPNET" -> "phone_number";
+            default -> throw new IllegalArgumentException(
+                    "No customer reference field is configured for biller "
+                            + service.getBiller().getCode());
+        };
         ServiceInputField requiredField = service.getInputFields().stream()
                 .filter(field -> Boolean.TRUE.equals(field.getIsRequired())
-                        && Boolean.TRUE.equals(field.getIsActive()))
+                        && Boolean.TRUE.equals(field.getIsActive())
+                        && expectedFieldKey.equals(field.getFieldKey()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "No required customer reference field is configured for this service"));
+                        "No active required " + expectedFieldKey
+                                + " field is configured for this service"));
         String customerReference = inputValues == null
                 ? null
                 : inputValues.get(requiredField.getId());

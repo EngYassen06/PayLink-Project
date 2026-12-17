@@ -56,6 +56,8 @@ services:
   topupnet:
       build: ./mocks/toUpNet
       container_name: paylink-topupnet
+      environment:
+        TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?TOPUPNET_CALLBACK_SECRET must be set}
       ports:
         - "9003:9003"
       networks:
@@ -74,6 +76,7 @@ services:
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: paylink_user
       SPRING_RABBITMQ_PASSWORD: paylink_pass
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?TOPUPNET_CALLBACK_SECRET must be set}
     depends_on:
       mysql:
         condition: service_healthy

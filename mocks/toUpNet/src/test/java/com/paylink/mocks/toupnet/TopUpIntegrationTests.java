@@ -24,7 +24,10 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "TOPUPNET_CALLBACK_SECRET=test-callback-secret"
+)
 class TopUpIntegrationTests {
 
     @LocalServerPort
@@ -108,11 +111,13 @@ class TopUpIntegrationTests {
         simulationConfig.setDelayMs(0L);
 
         List<String> receivedBodies = new ArrayList<>();
+        List<String> receivedSignatures = new ArrayList<>();
         HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         receiver.createContext("/api/callbacks/topup", exchange -> {
             byte[] body = exchange.getRequestBody().readAllBytes();
             synchronized (receivedBodies) {
                 receivedBodies.add(new String(body, StandardCharsets.UTF_8));
+                receivedSignatures.add(exchange.getRequestHeaders().getFirst("X-Callback-Signature"));
             }
             exchange.sendResponseHeaders(200, 0);
             exchange.close();
@@ -152,6 +157,8 @@ class TopUpIntegrationTests {
         }
         assertEquals(2, receivedBodies.size());
         assertEquals(receivedBodies.get(0), receivedBodies.get(1));
+        assertNotNull(receivedSignatures.get(0));
+        assertEquals(receivedSignatures.get(0), receivedSignatures.get(1));
 
         var txAfter = topUpRepository.findByPaymentRef("PL-TOP-REPLAY").orElseThrow();
         assertEquals(statusBefore, txAfter.getStatus());
