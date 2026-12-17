@@ -290,19 +290,22 @@ class AuditCoverageTest {
         FeeRule rule = new FeeRule();
         rule.setId(5);
         rule.setRuleType("FIXED");
+        rule.setFixedAmount(new BigDecimal("2.50"));
 
         when(feeRuleRepository.findById(5)).thenReturn(Optional.of(rule));
         when(feeRuleRepository.save(any(FeeRule.class))).thenAnswer(inv -> inv.getArgument(0));
 
         feeAdminController.updateFee(new FeeUpdateRequest(
-                5, new BigDecimal("4.00"), null, null, null));
+                5, new BigDecimal("4.00"), null, null, null, "Q4 pricing adjustment"));
 
         verify(auditService).log(
                 eq(1L),
                 eq("FEE_RULE_UPDATED"),
                 eq("FEE_RULE"),
                 eq("5"),
-                contains("FIXED")
+                eq("Q4 pricing adjustment"),
+                contains("2.50"),
+                contains("4.00")
         );
     }
 
@@ -322,13 +325,16 @@ class AuditCoverageTest {
 
         Instant now = Instant.now();
         promotionAdminController.createPromotion(new PromotionCreateRequest(
-                2, "Zero Fee Promo", now.minusSeconds(60), now.plusSeconds(3600), true));
+                2, "Zero Fee Promo", now.minusSeconds(60), now.plusSeconds(3600),
+                true, "Holiday campaign"));
 
         verify(auditService).log(
                 eq(1L),
                 eq("PROMOTION_CREATED"),
                 eq("PROMOTION"),
                 eq("12"),
+                eq("Holiday campaign"),
+                isNull(),
                 contains("Zero Fee Promo")
         );
     }
@@ -344,7 +350,7 @@ class AuditCoverageTest {
         biller.setIsActive(false);
 
         CreateBillerRequest createReq = new CreateBillerRequest(
-                "Water Co", "water", "REST_JSON", 10, 30);
+                "Water Co", "water", "REST_JSON", 10, 30, "Onboard new utility biller");
 
         when(billerRepository.existsByCodeIgnoreCase("WATER")).thenReturn(false);
         when(billerDtoMapper.toEntity(createReq)).thenReturn(biller);
@@ -358,6 +364,8 @@ class AuditCoverageTest {
                 eq("BILLER_CREATED"),
                 eq("BILLER"),
                 eq("7"),
+                eq("Onboard new utility biller"),
+                isNull(),
                 contains("WATER")
         );
 
@@ -369,7 +377,24 @@ class AuditCoverageTest {
                 eq("BILLER_STATUS_UPDATED"),
                 eq("BILLER"),
                 eq("7"),
-                contains("true")
+                contains("true"),
+                eq("isActive=false"),
+                eq("isActive=true")
+        );
+
+        CreateBillerRequest updateReq = new CreateBillerRequest(
+                "Water Co Updated", "water", "SOAP_XML", 15, 45, "Switch integration protocol");
+        when(billerRepository.existsByCodeIgnoreCaseAndIdNot("WATER", 7)).thenReturn(false);
+        billerService.updateBiller(7, updateReq);
+
+        verify(auditService).log(
+                eq(1L),
+                eq("BILLER_UPDATED"),
+                eq("BILLER"),
+                eq("7"),
+                eq("Switch integration protocol"),
+                contains("Water Co"),
+                contains("SOAP_XML")
         );
 
         FeeRule feeRule = new FeeRule();
@@ -394,6 +419,8 @@ class AuditCoverageTest {
                 eq("BILLER_SERVICE_CREATED"),
                 eq("BILLER_SERVICE"),
                 eq("20"),
+                contains("WATER_BILL"),
+                isNull(),
                 contains("WATER_BILL")
         );
 
@@ -412,7 +439,9 @@ class AuditCoverageTest {
                 eq("BILLER_SERVICE_STATUS_UPDATED"),
                 eq("BILLER_SERVICE"),
                 eq("20"),
-                contains("true")
+                contains("true"),
+                eq("isActive=false"),
+                eq("isActive=true")
         );
     }
 

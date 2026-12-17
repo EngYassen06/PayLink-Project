@@ -7,6 +7,7 @@ import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.FeeRuleRepository;
 import com.paylink.paylink_backend.common.repository.FeeTierRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -51,11 +52,13 @@ public class FeeAdminController {
     @PutMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
-    public FeeRule updateFee(@RequestBody FeeUpdateRequest request) {
+    public FeeRule updateFee(@Valid @RequestBody FeeUpdateRequest request) {
         Long actorUserId = resolveActorUserId();
 
         FeeRule feeRule = feeRuleRepository.findById(request.id())
                 .orElseThrow(() -> new IllegalArgumentException("Fee rule not found"));
+
+        String oldValue = formatFeeSnapshot(feeRule);
 
         switch (feeRule.getRuleType()) {
 
@@ -120,17 +123,36 @@ public class FeeAdminController {
         }
 
         FeeRule saved = feeRuleRepository.save(feeRule);
+        String newValue = "TIERED".equals(saved.getRuleType())
+                ? "ruleType=TIERED, tiers=" + request.tiers().size()
+                : formatFeeSnapshot(saved);
 
         String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : "UNKNOWN";
+        String auditReason = (request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Updated " + saved.getRuleType() + " fee rule " + entityId;
+
         auditService.log(
                 actorUserId,
                 "FEE_RULE_UPDATED",
                 "FEE_RULE",
                 entityId,
-                "Updated " + saved.getRuleType() + " fee rule " + entityId
+                auditReason,
+                oldValue,
+                newValue
         );
 
         return saved;
+    }
+
+    private String formatFeeSnapshot(FeeRule rule) {
+        return switch (rule.getRuleType()) {
+            case "FIXED" -> "ruleType=FIXED, fixedAmount=" + rule.getFixedAmount();
+            case "PERCENTAGE" -> "ruleType=PERCENTAGE, percentageRate=" + rule.getPercentageRate()
+                    + ", minFee=" + rule.getMinFee();
+            case "TIERED" -> "ruleType=TIERED";
+            default -> "ruleType=" + rule.getRuleType();
+        };
     }
 
     private Long resolveActorUserId() {

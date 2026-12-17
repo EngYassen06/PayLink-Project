@@ -85,12 +85,20 @@ public class BillerService {
         String entityId = savedService.getId() != null
                 ? String.valueOf(savedService.getId())
                 : normalizedCode;
+        String newValue = "code=" + savedService.getCode()
+                + ", name=" + savedService.getName()
+                + ", category=" + savedService.getCategory()
+                + ", minAmount=" + savedService.getMinAmount()
+                + ", maxAmount=" + savedService.getMaxAmount()
+                + ", isActive=" + savedService.getIsActive();
         auditService.log(
                 actorUserId,
                 "BILLER_SERVICE_CREATED",
                 "BILLER_SERVICE",
                 entityId,
-                "Created service " + normalizedCode + " for biller " + billerId
+                "Created service " + normalizedCode + " for biller " + billerId,
+                null,
+                newValue
         );
 
         return toServiceResponse(savedService);
@@ -116,16 +124,20 @@ public class BillerService {
             );
         }
 
+        String oldValue = "isActive=" + service.getIsActive();
         service.setIsActive(request.isActive());
         com.paylink.paylink_backend.common.entity.BillerService saved =
                 billerServiceRepository.save(service);
+        String newValue = "isActive=" + saved.getIsActive();
 
         auditService.log(
                 actorUserId,
                 "BILLER_SERVICE_STATUS_UPDATED",
                 "BILLER_SERVICE",
                 String.valueOf(serviceId),
-                "Updated service " + serviceId + " active status to " + request.isActive()
+                "Updated service " + serviceId + " active status to " + request.isActive(),
+                oldValue,
+                newValue
         );
 
         return toServiceResponse(saved);
@@ -151,12 +163,17 @@ public class BillerService {
         String entityId = savedBiller.getId() != null
                 ? String.valueOf(savedBiller.getId())
                 : normalizedCode;
+        String auditReason = (request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Created biller " + normalizedCode;
         auditService.log(
                 actorUserId,
                 "BILLER_CREATED",
                 "BILLER",
                 entityId,
-                "Created biller " + normalizedCode
+                auditReason,
+                null,
+                formatBillerSnapshot(savedBiller)
         );
 
         return billerDtoMapper.toDto(savedBiller);
@@ -178,16 +195,20 @@ public class BillerService {
                         "Biller not found with id: " + id
                 ));
 
+        String oldValue = "isActive=" + biller.getIsActive();
         biller.setIsActive(isActive);
 
         Biller updatedBiller = billerRepository.save(biller);
+        String newValue = "isActive=" + updatedBiller.getIsActive();
 
         auditService.log(
                 actorUserId,
                 "BILLER_STATUS_UPDATED",
                 "BILLER",
                 String.valueOf(id),
-                "Updated biller " + id + " active status to " + isActive
+                "Updated biller " + id + " active status to " + isActive,
+                oldValue,
+                newValue
         );
 
         return billerDtoMapper.toDto(updatedBiller);
@@ -211,6 +232,8 @@ public class BillerService {
             throw new DuplicateResourceException("Biller with code '" + normalizedCode + "' already exists");
         }
 
+        String oldValue = formatBillerSnapshot(biller);
+
         biller.setName(request.name().trim());
         biller.setCode(normalizedCode);
         biller.setIntegrationType(request.integrationType());
@@ -218,13 +241,19 @@ public class BillerService {
         biller.setCallbackWaitSeconds(request.callbackWaitSeconds());
 
         Biller updatedBiller = billerRepository.save(biller);
+        String newValue = formatBillerSnapshot(updatedBiller);
+        String auditReason = (request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Updated biller " + normalizedCode;
 
         auditService.log(
                 actorUserId,
                 "BILLER_UPDATED",
                 "BILLER",
                 String.valueOf(id),
-                "Updated biller " + normalizedCode
+                auditReason,
+                oldValue,
+                newValue
         );
 
         return billerDtoMapper.toDto(updatedBiller);
@@ -249,6 +278,15 @@ public class BillerService {
                 billerServiceRepository.findByBillerId(billerId);
 
         return billerServiceMapper.toResponse(biller, services);
+    }
+
+    private String formatBillerSnapshot(Biller biller) {
+        return "code=" + biller.getCode()
+                + ", name=" + biller.getName()
+                + ", integrationType=" + biller.getIntegrationType()
+                + ", timeoutSeconds=" + biller.getTimeoutSeconds()
+                + ", callbackWaitSeconds=" + biller.getCallbackWaitSeconds()
+                + ", isActive=" + biller.getIsActive();
     }
 
     private Long resolveActorUserId() {

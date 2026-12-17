@@ -7,6 +7,7 @@ import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.PromotionRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -43,7 +44,7 @@ public class PromotionAdminController {
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
-    public Promotion createPromotion(@RequestBody PromotionCreateRequest request) {
+    public Promotion createPromotion(@Valid @RequestBody PromotionCreateRequest request) {
         Long actorUserId = resolveActorUserId();
 
         if (request.billerId() == null) {
@@ -78,12 +79,23 @@ public class PromotionAdminController {
         Promotion saved = promotionRepository.save(promotion);
 
         String entityId = saved.getId() != null ? String.valueOf(saved.getId()) : saved.getName();
+        String auditReason = (request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Created promotion '" + saved.getName() + "' for biller " + biller.getCode();
+        String newValue = "biller=" + biller.getCode()
+                + ", name=" + saved.getName()
+                + ", enabled=" + saved.getIsEnabled()
+                + ", startsAt=" + saved.getStartsAt()
+                + ", endsAt=" + saved.getEndsAt();
+
         auditService.log(
                 actorUserId,
                 "PROMOTION_CREATED",
                 "PROMOTION",
                 entityId,
-                "Created promotion '" + saved.getName() + "' for biller " + biller.getCode()
+                auditReason,
+                null,
+                newValue
         );
 
         return saved;

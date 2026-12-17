@@ -16,6 +16,12 @@ public class AuditServiceImpl implements AuditService {
     @Override
     public void log(Long userId, String action, String entityType,
                     String entityId, String details) {
+        log(userId, action, entityType, entityId, details, null, null);
+    }
+
+    @Override
+    public void log(Long userId, String action, String entityType,
+                    String entityId, String details, String oldValue, String newValue) {
 
         AuditLog auditLog = new AuditLog();
 
@@ -28,6 +34,8 @@ public class AuditServiceImpl implements AuditService {
         auditLog.setEntityType(entityType);
         auditLog.setEntityId(entityId);
         auditLog.setReason(details);
+        auditLog.setOldValue(oldValue);
+        auditLog.setNewValue(newValue);
 
         auditLogRepository.save(auditLog);
     }
