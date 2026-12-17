@@ -1,0 +1,128 @@
+package com.paylink.paylink_backend.admin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.paylink.paylink_backend.admin.config.dto.SystemConfigResponse;
+import com.paylink.paylink_backend.admin.config.service.AdminConfigService;
+import com.paylink.paylink_backend.audit.AuditService;
+import com.paylink.paylink_backend.common.entity.SystemConfig;
+import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
+import jakarta.persistence.EntityNotFoundException;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class AdminConfigServiceTest {
+
+    private static final Long ADMIN_ID = 42L;
+
+    @Mock
+    private SystemConfigRepository systemConfigRepository;
+
+    @Mock
+    private AuditService auditService;
+
+    private AdminConfigService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new AdminConfigService(systemConfigRepository, auditService);
+    }
+
+    @Test
+    void updateConfig_validDailyBasicLimit_persistsAndLogsAudit() {
+        SystemConfig basic = config("limit.daily.basic", "1000.00", "DECIMAL");
+        SystemConfig verified = config("limit.daily.verified", "5000.00", "DECIMAL");
+
+        when(systemConfigRepository.findById("limit.daily.basic")).thenReturn(Optional.of(basic));
+        when(systemConfigRepository.findById("limit.daily.verified")).thenReturn(Optional.of(verified));
+        when(systemConfigRepository.save(any(SystemConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SystemConfigResponse result = service.updateConfig("limit.daily.basic", "2500.00", ADMIN_ID);
+
+        assertThat(result.configValue()).isEqualTo("2500.00");
+        assertThat(result.updatedBy()).isEqualTo(42);
+        verify(auditService).log(
+                eq(ADMIN_ID),
+                eq("SYSTEM_CONFIG_UPDATED"),
+                eq("SYSTEM_CONFIG"),
+                eq("limit.daily.basic"),
+                eq("Updated system_config limit.daily.basic"),
+                eq("1000.00"),
+                eq("2500.00")
+        );
+    }
+
+    @Test
+    void updateConfig_unknownKey_throwsNotFound() {
+        when(systemConfigRepository.findById("unknown.key")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.updateConfig("unknown.key", "100", ADMIN_ID))
+                .isInstanceOf(EntityNotFoundException.class);
+        verify(auditService, never()).log(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateConfig_negativeLimit_throwsIllegalArgument() {
+        SystemConfig min = config("payment.global_min_amount", "10.00", "DECIMAL");
+        when(systemConfigRepository.findById("payment.global_min_amount")).thenReturn(Optional.of(min));
+
+        assertThatThrownBy(() -> service.updateConfig("payment.global_min_amount", "-5.00", ADMIN_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("greater than 0");
+    }
+
+    @Test
+    void updateConfig_nonNumericDecimal_throwsIllegalArgument() {
+        SystemConfig min = config("payment.global_min_amount", "10.00", "DECIMAL");
+        when(systemConfigRepository.findById("payment.global_min_amount")).thenReturn(Optional.of(min));
+
+        assertThatThrownBy(() -> service.updateConfig("payment.global_min_amount", "abc", ADMIN_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid DECIMAL");
+    }
+
+    @Test
+    void updateConfig_minExceedsMax_throwsIllegalArgument() {
+        SystemConfig min = config("payment.global_min_amount", "10.00", "DECIMAL");
+        SystemConfig max = config("payment.global_max_amount", "1000.00", "DECIMAL");
+
+        when(systemConfigRepository.findById("payment.global_min_amount")).thenReturn(Optional.of(min));
+        when(systemConfigRepository.findById("payment.global_max_amount")).thenReturn(Optional.of(max));
+
+        assertThatThrownBy(() -> service.updateConfig("payment.global_min_amount", "1500.00", ADMIN_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot exceed");
+    }
+
+    @Test
+    void updateConfig_basicExceedsVerified_throwsIllegalArgument() {
+        SystemConfig basic = config("limit.daily.basic", "1000.00", "DECIMAL");
+        SystemConfig verified = config("limit.daily.verified", "5000.00", "DECIMAL");
+
+        when(systemConfigRepository.findById("limit.daily.basic")).thenReturn(Optional.of(basic));
+        when(systemConfigRepository.findById("limit.daily.verified")).thenReturn(Optional.of(verified));
+
+        assertThatThrownBy(() -> service.updateConfig("limit.daily.basic", "6000.00", ADMIN_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot exceed");
+    }
+
+    private SystemConfig config(String key, String value, String type) {
+        SystemConfig cfg = new SystemConfig();
+        cfg.setConfigKey(key);
+        cfg.setConfigValue(value);
+        cfg.setValueType(type);
+        return cfg;
+    }
+}

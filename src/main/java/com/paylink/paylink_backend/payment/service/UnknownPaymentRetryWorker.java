@@ -19,7 +19,10 @@ public class UnknownPaymentRetryWorker {
     private final PaymentRepository paymentRepository;
     private final UnknownPaymentRetryService unknownPaymentRetryService;
 
-    @Scheduled(fixedDelayString = "${payment.retry.poll-ms:30000}")
+    @Scheduled(
+            fixedDelayString = "${payment.retry.poll-ms:30000}",
+            initialDelayString = "${payment.retry.initial-delay-ms:0}"
+    )
     public void retryUnknownPayments() {
         List<Payment> duePayments = paymentRepository
                 .findByStatusAndNextActionAtLessThanEqual("Unknown", Instant.now());

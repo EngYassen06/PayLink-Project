@@ -33,7 +33,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(properties = "payment.retry.poll-ms=3600000")
+@SpringBootTest(properties = {
+        "payment.retry.poll-ms=3600000",
+        "payment.retry.initial-delay-ms=3600000"
+})
 class UnknownPaymentRetryIntegrationTest {
 
     @Autowired

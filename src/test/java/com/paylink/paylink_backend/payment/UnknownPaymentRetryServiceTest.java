@@ -6,7 +6,7 @@ import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
-import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;

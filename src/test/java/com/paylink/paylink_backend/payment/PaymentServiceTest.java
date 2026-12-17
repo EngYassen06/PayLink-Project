@@ -7,7 +7,7 @@ import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.common.repository.*;
 import com.paylink.paylink_backend.fee.FeeBreakdown;
 import com.paylink.paylink_backend.fee.FeeService;
-import com.paylink.paylink_backend.fraud.service.FraudService;
+import com.paylink.paylink_backend.fraud.FraudService;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerPayResponse;

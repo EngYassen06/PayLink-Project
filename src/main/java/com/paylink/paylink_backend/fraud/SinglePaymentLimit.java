@@ -1,8 +1,8 @@
-package com.paylink.paylink_backend.fraud.service;
+package com.paylink.paylink_backend.fraud;
 
 import com.paylink.paylink_backend.common.entity.SystemConfig;
 import com.paylink.paylink_backend.common.exception.FraudCheckException;
-import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
