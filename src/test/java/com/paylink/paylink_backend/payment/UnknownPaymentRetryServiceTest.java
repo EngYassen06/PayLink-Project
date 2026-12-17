@@ -1,6 +1,7 @@
 package com.paylink.paylink_backend.payment;
 
 import com.paylink.paylink_backend.common.entity.Biller;
+import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayResponse;
 import com.paylink.paylink_backend.common.entity.BillerService;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
