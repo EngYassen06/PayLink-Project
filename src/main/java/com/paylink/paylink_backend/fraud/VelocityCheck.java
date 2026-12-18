@@ -9,8 +9,7 @@ import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Instant;
 
 @Service
 public class VelocityCheck extends FraudCheckHandler {
@@ -42,7 +41,7 @@ public class VelocityCheck extends FraudCheckHandler {
         long windowSeconds = Long.parseLong(windowConfig.getConfigValue());
         long maxPayments = Long.parseLong(maxPaymentsConfig.getConfigValue());
 
-        LocalDateTime since = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(windowSeconds);
+        Instant since = Instant.now().minusSeconds(windowSeconds);
         long recentCount = paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(userId, since);
 
         if (recentCount >= maxPayments) {

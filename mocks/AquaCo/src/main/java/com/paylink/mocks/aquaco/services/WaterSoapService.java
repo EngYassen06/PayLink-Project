@@ -166,6 +166,7 @@ public class WaterSoapService {
                         bill.getBillId(),
                         bill.getStatus().name(),
                         bill.getAmount(),
+                        "EGP",
                         bill.getPaidAt() != null ? bill.getPaidAt().toString() : null
                 )
         )));

@@ -181,7 +181,7 @@
 					<failOnViolation>true</failOnViolation>
 				</configuration>
 			</plugin>
-			<!-- Code Coverage Report for CI (+70%) -->
+			<!-- Code Coverage Report & Gate for CI (>70% on domain/service packages) -->
 			<plugin>
 				<groupId>org.jacoco</groupId>
 				<artifactId>jacoco-maven-plugin</artifactId>
@@ -198,6 +198,44 @@
 						<goals>
 							<goal>report</goal>
 						</goals>
+					</execution>
+					<execution>
+						<id>check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+						<configuration>
+							<includes>
+								<include>com/paylink/paylink_backend/audit/*ServiceImpl.class</include>
+								<include>com/paylink/paylink_backend/auth/*Service.class</include>
+								<include>com/paylink/paylink_backend/auth/JwtAuthenticationFilter.class</include>
+								<include>com/paylink/paylink_backend/biller/services/**</include>
+								<include>com/paylink/paylink_backend/fee/*Service.class</include>
+								<include>com/paylink/paylink_backend/fee/*Strategy.class</include>
+								<include>com/paylink/paylink_backend/fraud/**</include>
+								<include>com/paylink/paylink_backend/admin/config/service/**</include>
+								<include>com/paylink/paylink_backend/notification/service/**</include>
+								<include>com/paylink/paylink_backend/payment/service/**</include>
+								<include>com/paylink/paylink_backend/payment/state/**</include>
+								<include>com/paylink/paylink_backend/reconciliation/service/**</include>
+								<include>com/paylink/paylink_backend/support/*Service.class</include>
+								<include>com/paylink/paylink_backend/wallet/WalletServiceImpl.class</include>
+								<include>com/paylink/paylink_backend/wallet/JdbcPaymentReferenceResolver.class</include>
+							</includes>
+							<rules>
+								<rule>
+									<element>BUNDLE</element>
+									<limits>
+										<limit>
+											<counter>LINE</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.71</minimum>
+										</limit>
+									</limits>
+								</rule>
+							</rules>
+						</configuration>
 					</execution>
 				</executions>
 			</plugin>

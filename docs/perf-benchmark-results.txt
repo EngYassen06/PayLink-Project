@@ -1,0 +1,14 @@
+
+=== PayLink Mock Biller Performance Benchmark ===
+Started (UTC):      2026-12-18T13:02:15.416944200Z
+Target:             topupnet (http://localhost:9003)
+Configured Load:    100 req/s x 60s = 6000 requests (threads=128)
+Elapsed Time:       60.05 s (finished=true)
+Achieved RPS:       99.92 req/s
+Completed:          6000 / 6000 (pending=0)
+Expected HTTP 202:  6000 (100.00%)
+Unexpected Status:  0
+Transport Errors:   0 (total failure rate=0.00%)
+Latency (ms):       min=4.78 | mean=83.80 | p50=45.34 | p95=51.18 | p99=1854.87 | max=2461.51
+HTTP Status Map:    {202=6000}
+Verdict:            PASS (criteria: achieved RPS >= 95% of target and expected-status rate >= 99%)
