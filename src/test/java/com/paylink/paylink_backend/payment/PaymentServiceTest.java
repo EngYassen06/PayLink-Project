@@ -647,7 +647,7 @@ class PaymentServiceTest {
         agent.setEmail("agent@paylink.com");
         agent.setRole(Role.AGENT);
 
-        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, "agent@paylink.com"))
+        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
                 .thenReturn(Optional.empty());
         when(userRepository.findByEmail("agent@paylink.com")).thenReturn(Optional.of(agent));
         when(userRepository.findById(1)).thenReturn(Optional.of(customer));
@@ -702,6 +702,33 @@ class PaymentServiceTest {
         assertEquals(77, saved.getAgent().getUserId());
         assertEquals(1, saved.getCustomer().getUserId());
         assertEquals(0, new BigDecimal("1.0000").compareTo(saved.getCommissionAmount()));
+    }
+
+    @Test
+    void createPaymentWithStatus_agentRetryWithSameIdempotencyKey_returnsExistingCustomerPayment() {
+        Payment existing = new Payment();
+        existing.setId(88L);
+        existing.setPaymentReference("PAY-AGENT-88");
+        existing.setBillAmount(new BigDecimal("350.00"));
+        existing.setFeeAmount(new BigDecimal("2.50"));
+        existing.setStatus("Completed");
+        existing.setService(billerService);
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(customer));
+        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
+                .thenReturn(Optional.of(existing));
+
+        PaymentRequest agentRequest = new PaymentRequest(
+                10, new BigDecimal("350.00"), null, Map.of(100, "MTR-123"), null, 1
+        );
+
+        PaymentCreationResult result = paymentService.createPaymentWithStatus(
+                IDEMPOTENCY_KEY, agentRequest, "agent@paylink.com");
+
+        assertFalse(result.created());
+        assertEquals("PAY-AGENT-88", result.response().paymentReference());
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
     }
 
     @Test
