@@ -213,7 +213,8 @@
 								<include>com/paylink/paylink_backend/biller/services/**</include>
 								<include>com/paylink/paylink_backend/fee/*Service.class</include>
 								<include>com/paylink/paylink_backend/fee/*Strategy.class</include>
-								<include>com/paylink/paylink_backend/fraud/service/**</include>
+								<include>com/paylink/paylink_backend/fraud/**</include>
+								<include>com/paylink/paylink_backend/admin/config/service/**</include>
 								<include>com/paylink/paylink_backend/notification/service/**</include>
 								<include>com/paylink/paylink_backend/payment/service/**</include>
 								<include>com/paylink/paylink_backend/payment/state/**</include>

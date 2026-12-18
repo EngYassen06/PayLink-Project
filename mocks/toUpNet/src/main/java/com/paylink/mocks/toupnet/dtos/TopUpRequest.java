@@ -21,7 +21,5 @@ public record TopUpRequest(
         @DecimalMax(value = "1000.00", message = "Maximum top-up amount is 1000.00 EGP")
         BigDecimal amount,
 
-        @NotBlank(message = "callbackUrl is required")
-        @Pattern(regexp = "^https?://.+", message = "callbackUrl must be a valid HTTP/HTTPS URL")
         String callbackUrl
 ) {}

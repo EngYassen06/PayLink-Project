@@ -11,7 +11,6 @@ public class TopUpTransaction {
     private final String phoneNumber;
     private final String operator;
     private final BigDecimal amount;
-    private final String callbackUrl;
     private volatile TopUpStatus status;
     private volatile boolean callbackDelivered;
     private volatile String failureReason;
@@ -19,12 +18,11 @@ public class TopUpTransaction {
     private volatile Instant completedAt;
     private volatile TopUpCallbackPayload callbackPayload;
 
-    public TopUpTransaction(String paymentRef, String phoneNumber, String operator, BigDecimal amount, String callbackUrl) {
+    public TopUpTransaction(String paymentRef, String phoneNumber, String operator, BigDecimal amount) {
         this.paymentRef = paymentRef;
         this.phoneNumber = phoneNumber;
         this.operator = operator;
         this.amount = amount;
-        this.callbackUrl = callbackUrl;
         this.status = TopUpStatus.PENDING;
         this.callbackDelivered = false;
         this.createdAt = Instant.now();
@@ -34,7 +32,6 @@ public class TopUpTransaction {
     public String getPhoneNumber() { return phoneNumber; }
     public String getOperator() { return operator; }
     public BigDecimal getAmount() { return amount; }
-    public String getCallbackUrl() { return callbackUrl; }
 
     public TopUpStatus getStatus() { return status; }
     public void setStatus(TopUpStatus status) { this.status = status; }

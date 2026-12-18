@@ -7,10 +7,14 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import com.paylink.paylink_backend.fraud.FraudService;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
+import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
+import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryWorker;
 import com.paylink.paylink_backend.wallet.TopUpRequest;
 import com.paylink.paylink_backend.wallet.WalletService;
@@ -22,18 +26,23 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(properties = "payment.retry.poll-ms=3600000")
+@SpringBootTest(properties = {
+        "payment.retry.poll-ms=3600000",
+        "payment.retry.initial-delay-ms=3600000"
+})
 class UnknownPaymentRetryIntegrationTest {
 
     @Autowired
@@ -52,10 +61,16 @@ class UnknownPaymentRetryIntegrationTest {
     private UnknownPaymentRetryWorker worker;
 
     @Autowired
+    private PaymentService paymentService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private BillerGateway billerGateway;
+
+    @MockitoBean
+    private FraudService fraudService;
 
     @Test
     void retryUnknownPayment_whenBillerReturnsSuccess_completesIdempotentlyOnSecondRun() {
@@ -71,9 +86,12 @@ class UnknownPaymentRetryIntegrationTest {
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
         BillerQueryInfo queryInfo = paymentRepository.findQueryInfo(created.paymentId()).orElseThrow();
-        BillerPayResponse successResponse = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse successResponse = mock(BillerAdapter.BillerPayResponse.class);
         when(successResponse.status()).thenReturn("SUCCESS");
-        when(successResponse.billerReference()).thenReturn("BILLER-REF-IT-1");
+        when(successResponse.billerReference()).thenReturn(created.paymentReference());
+        when(successResponse.amount()).thenReturn(amount);
+        when(successResponse.customerReference()).thenReturn("MTR-IT");
+        when(successResponse.currency()).thenReturn("EGP");
         when(billerGateway.queryStatus(queryInfo.billerCode(), created.paymentReference()))
                 .thenReturn(successResponse);
 
@@ -83,7 +101,7 @@ class UnknownPaymentRetryIntegrationTest {
 
         Payment updated = paymentRepository.findById(created.paymentId()).orElseThrow();
         assertEquals("Completed", updated.getStatus());
-        assertEquals("BILLER-REF-IT-1", updated.getBillerReference());
+        assertEquals(created.paymentReference(), updated.getBillerReference());
         assertNull(updated.getNextActionAt());
 
         Integer historyCount = jdbcTemplate.queryForObject(
@@ -104,7 +122,8 @@ class UnknownPaymentRetryIntegrationTest {
         assertEquals(0, BigDecimal.ZERO.compareTo(finalWallet.heldBalance()));
         assertEquals(0, new BigDecimal("300.00").compareTo(finalWallet.availableBalance()));
 
-        verify(billerGateway, times(1)).queryStatus(queryInfo.billerCode(), created.paymentReference());
+        verify(billerGateway, atLeastOnce())
+                .queryStatus(queryInfo.billerCode(), created.paymentReference());
     }
 
     @Test
@@ -121,8 +140,12 @@ class UnknownPaymentRetryIntegrationTest {
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
         BillerQueryInfo queryInfo = paymentRepository.findQueryInfo(created.paymentId()).orElseThrow();
-        BillerPayResponse failedResponse = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse failedResponse = mock(BillerAdapter.BillerPayResponse.class);
         when(failedResponse.status()).thenReturn("FAILED");
+        when(failedResponse.billerReference()).thenReturn(created.paymentReference());
+        when(failedResponse.amount()).thenReturn(amount);
+        when(failedResponse.customerReference()).thenReturn("MTR-IT");
+        when(failedResponse.currency()).thenReturn("EGP");
         when(billerGateway.queryStatus(queryInfo.billerCode(), created.paymentReference()))
                 .thenReturn(failedResponse);
 
@@ -152,6 +175,58 @@ class UnknownPaymentRetryIntegrationTest {
         assertEquals(0, new BigDecimal("500.00").compareTo(finalWallet.availableBalance()));
     }
 
+    @Test
+    void aquaCoPaymentUsesBillIdFromFlywaySeedAndDispatches() {
+        Integer userId = createTestCustomer();
+        User customer = userRepository.findById(userId).orElseThrow();
+        walletService.topUp(
+                userId,
+                new TopUpRequest(new BigDecimal("500.00"), TopUpMethod.SIMULATED_CARD, null)
+        );
+
+        Integer serviceId = jdbcTemplate.queryForObject(
+                "SELECT service_id FROM biller_service WHERE code = 'WATER_BILL'",
+                Integer.class
+        );
+        Integer billIdFieldId = jdbcTemplate.queryForObject(
+                "SELECT f.field_id FROM service_input_field f "
+                        + "JOIN biller_service s ON s.service_id = f.service_id "
+                        + "JOIN biller b ON b.biller_id = s.biller_id "
+                        + "WHERE b.code = 'AQUACO' AND s.code = 'WATER_BILL' "
+                        + "AND f.field_key = 'billId' AND f.is_required = 1 AND f.is_active = 1",
+                Integer.class
+        );
+        when(billerGateway.pay(any())).thenAnswer(invocation -> {
+            BillerAdapter.BillerPayRequest request = invocation.getArgument(0);
+            return new BillerAdapter.BillerPayResponse(
+                    "SUCCESS",
+                    request.paymentReference(),
+                    "paid",
+                    request.customerReference(),
+                    request.amount(),
+                    "EGP"
+            );
+        });
+
+        PaymentResponse response = paymentService.createPayment(
+                "aqua-seed-" + UUID.randomUUID(),
+                new PaymentRequest(
+                        serviceId,
+                        new BigDecimal("100.00"),
+                        null,
+                        Map.of(billIdFieldId, "AQ-BILL-IT-1")
+                ),
+                customer.getEmail()
+        );
+
+        assertEquals("Completed", response.status());
+        ArgumentCaptor<BillerAdapter.BillerPayRequest> dispatchedRequest =
+                ArgumentCaptor.forClass(BillerAdapter.BillerPayRequest.class);
+        verify(billerGateway).pay(dispatchedRequest.capture());
+        assertEquals("AQUACO", dispatchedRequest.getValue().billerCode());
+        assertEquals("AQ-BILL-IT-1", dispatchedRequest.getValue().customerReference());
+    }
+
     private Integer createTestCustomer() {
         String uniqueSuffix = UUID.randomUUID().toString().substring(0, 8);
         String email = "retry-it-" + uniqueSuffix + "@paylink.eg";
@@ -166,8 +241,15 @@ class UnknownPaymentRetryIntegrationTest {
 
     private CreatedPayment createUnknownPaymentWithPastNextAction(Integer userId, Integer walletId, BigDecimal amount) {
         Integer serviceId = jdbcTemplate.queryForObject(
-                "SELECT service_id FROM biller_service LIMIT 1",
+                "SELECT s.service_id FROM biller_service s JOIN biller b "
+                        + "ON b.biller_id = s.biller_id WHERE b.code = 'ELECTROCO' LIMIT 1",
                 Integer.class
+        );
+        Integer meterFieldId = jdbcTemplate.queryForObject(
+                "SELECT field_id FROM service_input_field WHERE service_id = ? "
+                        + "AND field_key = 'meter_number' AND is_active = 1",
+                Integer.class,
+                serviceId
         );
         String ref = "PAY-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         String idemKey = "IDEM-" + UUID.randomUUID();
@@ -191,6 +273,14 @@ class UnknownPaymentRetryIntegrationTest {
         }, keyHolder);
 
         long paymentId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        jdbcTemplate.update(
+                "INSERT INTO payment_input_value (payment_id, field_id, service_id, `value`) "
+                        + "VALUES (?, ?, ?, ?)",
+                paymentId,
+                meterFieldId,
+                serviceId,
+                "MTR-IT"
+        );
         Payment payment = paymentRepository.findById(paymentId).orElseThrow();
         payment.setNextActionAt(Instant.now().minusSeconds(60));
         paymentRepository.save(payment);

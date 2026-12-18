@@ -1,7 +1,7 @@
 package com.paylink.paylink_backend.payment;
 
 import com.paylink.paylink_backend.common.entity.Payment;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryWorker;
@@ -37,9 +37,10 @@ class UnknownPaymentRetryWorkerTest {
         Payment second = new Payment();
         second.setId(2L);
 
-        BillerPayResponse secondResponse = mock(BillerPayResponse.class);
+        BillerAdapter.BillerPayResponse secondResponse = mock(BillerAdapter.BillerPayResponse.class);
 
-        when(paymentRepository.findByStatusAndNextActionAtLessThanEqual(eq("Unknown"), any(Instant.class)))
+        when(paymentRepository.findByStatusInAndNextActionAtLessThanEqual(
+                eq(List.of("Unknown", "SentToBiller")), any(Instant.class)))
                 .thenReturn(List.of(first, second));
         when(retryService.queryBiller(1L)).thenThrow(new RuntimeException("Primary failure"));
         doThrow(new RuntimeException("DB unavailable")).when(retryService).recordFailedAttempt(1L);
