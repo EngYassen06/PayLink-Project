@@ -47,7 +47,8 @@ public class MockBillerPerfTest {
         int durationSec = parsePositiveInt(opts.getOrDefault("duration", "60"), "duration");
         int threads = parsePositiveInt(opts.getOrDefault("threads", "128"), "threads");
         int timeoutMs = parsePositiveInt(opts.getOrDefault("timeout-ms", "10000"), "timeout-ms");
-        String callbackUrl = opts.getOrDefault("callback-url", "http://localhost:8085/api/callbacks/topup");
+        String callbackUrl = opts.getOrDefault("callback-url", "http://localhost:8085/api/callbacks/topupnet");
+        String apiKey = opts.get("api-key");
         String meterNumber = opts.getOrDefault("meter-number", "12345");
         String payloadFile = opts.get("payload-file");
         String reportFile = opts.get("report-file");
@@ -123,11 +124,13 @@ public class MockBillerPerfTest {
         AtomicReference<ScheduledFuture<?>> scheduledRef = new AtomicReference<>();
 
         final String template = payloadTemplate;
+        final String topupApiKey = (apiKey != null && !apiKey.isBlank()) ? apiKey : null;
 
         System.out.printf(Locale.ROOT,
                 "Starting benchmark: target=%s, baseUrl=%s, rps=%d, duration=%ds, totalRequests=%d, "
-                        + "threads=%d, timeoutMs=%d, expectedStatus=%d%n",
-                target, baseUrl, rps, durationSec, totalRequests, threads, timeoutMs, expectedStatus);
+                        + "threads=%d, timeoutMs=%d, expectedStatus=%d, apiKey=%s%n",
+                target, baseUrl, rps, durationSec, totalRequests, threads, timeoutMs, expectedStatus,
+                topupApiKey != null ? "configured" : "none");
 
         long startWallNs = System.nanoTime();
         Instant startedAt = Instant.now();
@@ -146,7 +149,7 @@ public class MockBillerPerfTest {
                 long reqStartNs = System.nanoTime();
                 try {
                     HttpRequest request = buildRequest(
-                            target, baseUrl, paymentRef, idx + 1, callbackUrl,
+                            target, baseUrl, paymentRef, idx + 1, callbackUrl, topupApiKey,
                             meterNumber, template, timeoutMs
                     );
                     HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
@@ -232,6 +235,7 @@ public class MockBillerPerfTest {
             String paymentRef,
             int seq,
             String callbackUrl,
+            String apiKey,
             String meterNumber,
             String template,
             int timeoutMs
@@ -249,9 +253,11 @@ public class MockBillerPerfTest {
                       "callbackUrl": "%s"
                     }
                     """.formatted(escapeJson(paymentRef), phone, escapeJson(callbackUrl));
+            builder.uri(URI.create(baseUrl + "/api/v1/topups")).header("Content-Type", "application/json");
+            if (apiKey != null && !apiKey.isBlank()) {
+                builder.header("X-API-Key", apiKey);
+            }
             return builder
-                    .uri(URI.create(baseUrl + "/api/v1/topups"))
-                    .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
         }
