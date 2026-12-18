@@ -20,34 +20,33 @@ class BillerIntegrationTests {
 
     @Test
     void electroCoMapsInquiryPaymentAndFailure() throws IOException {
+        String secret = "test-electroco-secret";
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/bills/MTR-1", exchange -> {
+        AtomicReference<String> inquirySignature = new AtomicReference<>();
+        server.createContext("/api/v2/bills/MTR-1", exchange -> {
+            inquirySignature.set(exchange.getRequestHeaders().getFirst("X-ElectroCo-Signature"));
             sendJson(exchange, 200, """
-                    {"meterNumber":"MTR-1","customerName":"Ahmed","amountDue":352.50,
+                    {"meter_id":"MTR-1","subscriber_name":"Ahmed","amount_due_piasters":35250,
                      "currency":"EGP","status":"UNPAID"}
                     """);
         });
         AtomicReference<String> paymentBody = new AtomicReference<>();
-        server.createContext("/api/v1/payments", exchange -> {
+        AtomicReference<String> paymentSignature = new AtomicReference<>();
+        server.createContext("/api/v2/payments", exchange -> {
+            paymentSignature.set(exchange.getRequestHeaders().getFirst("X-ElectroCo-Signature"));
             paymentBody.set(new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8));
-            if (exchange.getRequestMethod().equals("GET")) {
-                sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-1\",\"meterNumber\":\"MTR-1\","
-                                + "\"amount\":352.50,\"currency\":\"EGP\","
-                                + "\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
-            } else {
-                sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-1\",\"meterNumber\":\"MTR-1\","
-                                + "\"amount\":352.50,\"currency\":\"EGP\","
-                                + "\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
-            }
+            sendJson(exchange, 200,
+                    "{\"transaction_ref\":\"PL-1\",\"meter_id\":\"MTR-1\","
+                            + "\"amount_piasters\":35250,\"currency\":\"EGP\","
+                            + "\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
         });
         server.start();
 
         RestClient restClient = RestClient.create();
         ElectroCoAdapter adapter = new ElectroCoAdapter(
                 "http://127.0.0.1:" + server.getAddress().getPort(),
+                secret,
                 restClient
         );
 
@@ -55,14 +54,21 @@ class BillerIntegrationTests {
                 new BillerAdapter.BillerInquiryRequest("ELECTROCO", "MTR-1", null)
         );
         assertEquals("MTR-1", inquiry.billerReference());
+        assertEquals("Ahmed", inquiry.customerName());
         assertEquals(new BigDecimal("352.50"), inquiry.amount());
+        assertNotNull(inquirySignature.get());
+        assertEquals(64, inquirySignature.get().length());
 
         BillerAdapter.BillerPayResponse pay = adapter.pay(new BillerAdapter.BillerPayRequest(
                 1L, "PL-1", "ELECTROCO", "MTR-1", new BigDecimal("352.50")
         ));
         assertEquals("SUCCESS", pay.status());
-        assertTrue(paymentBody.get().contains("\"paymentRef\":\"PL-1\""));
-        assertTrue(paymentBody.get().contains("\"meterNumber\":\"MTR-1\""));
+        assertEquals(new BigDecimal("352.50"), pay.amount());
+        assertTrue(paymentBody.get().contains("\"transaction_ref\":\"PL-1\""));
+        assertTrue(paymentBody.get().contains("\"meter_id\":\"MTR-1\""));
+        assertTrue(paymentBody.get().contains("\"amount_piasters\":35250"));
+        assertNotNull(paymentSignature.get());
+        assertEquals(64, paymentSignature.get().length());
 
         server.stop(0);
     }
@@ -156,14 +162,15 @@ class BillerIntegrationTests {
     @Test
     void electroCoUnexpectedStatusAndLookupFailureAreUnknown() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/payments", exchange ->
+        server.createContext("/api/v2/payments", exchange ->
                 sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-1\",\"status\":\"CANCELLED\"}")
+                        "{\"transaction_ref\":\"PL-1\",\"status\":\"CANCELLED\"}")
         );
         server.start();
 
         ElectroCoAdapter adapter = new ElectroCoAdapter(
                 "http://127.0.0.1:" + server.getAddress().getPort(),
+                "test-electroco-secret",
                 RestClient.create()
         );
         assertEquals("UNKNOWN", adapter.queryStatus("PL-1").status());
@@ -171,11 +178,25 @@ class BillerIntegrationTests {
     }
 
     @Test
+    void electroCoMissingApiSecretIsConfigurationError() {
+        ElectroCoAdapter adapter = new ElectroCoAdapter(
+                "http://127.0.0.1:1",
+                " ",
+                RestClient.create()
+        );
+
+        assertThrows(IllegalStateException.class, adapter::validateConfiguration);
+        assertThrows(IllegalStateException.class, () -> adapter.pay(new BillerAdapter.BillerPayRequest(
+                1L, "PL-NO-SECRET", "ELECTROCO", "MTR-1", new BigDecimal("10.00"), "EGP"
+        )));
+    }
+
+    @Test
     void adaptersTreatMissingOrMismatchedTerminalEchoesAsUnknown() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/payments", exchange ->
+        server.createContext("/api/v2/payments", exchange ->
                 sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-VERIFY\",\"status\":\"SUCCESS\"}")
+                        "{\"transaction_ref\":\"PL-VERIFY\",\"status\":\"SUCCESS\"}")
         );
         server.createContext("/api/v1/topups", exchange ->
                 sendJson(exchange, 200, """
@@ -198,7 +219,7 @@ class BillerIntegrationTests {
                 11L, "PL-VERIFY", "ELECTROCO", "MTR-VERIFY",
                 new BigDecimal("20.00"), "EGP"
         );
-        assertEquals("UNKNOWN", new ElectroCoAdapter(baseUrl, RestClient.create())
+        assertEquals("UNKNOWN", new ElectroCoAdapter(baseUrl, "test-electroco-secret", RestClient.create())
                 .pay(request).status());
         assertEquals("UNKNOWN", new TopUpNetAdapter(baseUrl, "test-secret", RestClient.create())
                 .pay(new BillerAdapter.BillerPayRequest(
@@ -260,13 +281,14 @@ class BillerIntegrationTests {
     @Test
     void electroCo503AndOtherBillerResponsesRemainIndependent() throws IOException {
         HttpServer electro = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        electro.createContext("/api/v1/payments", exchange ->
+        electro.createContext("/api/v2/payments", exchange ->
                 sendJson(exchange, 503, "{\"message\":\"unavailable\"}")
         );
         electro.start();
 
         ElectroCoAdapter electroAdapter = new ElectroCoAdapter(
                 "http://127.0.0.1:" + electro.getAddress().getPort(),
+                "test-electroco-secret",
                 RestClient.create()
         );
         BillerAdapter.BillerPayResponse electroResult = electroAdapter.pay(new BillerAdapter.BillerPayRequest(
@@ -337,7 +359,7 @@ class BillerIntegrationTests {
     void submit409AndAmbiguousClientErrorsRemainUnknown() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicInteger calls = new AtomicInteger();
-        server.createContext("/api/v1/payments", exchange ->
+        server.createContext("/api/v2/payments", exchange ->
                 sendJson(exchange, calls.incrementAndGet() == 1 ? 409 : 422,
                         "{\"message\":\"request outcome is ambiguous\"}")
         );
@@ -356,6 +378,7 @@ class BillerIntegrationTests {
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         ElectroCoAdapter adapter = new ElectroCoAdapter(
                 baseUrl,
+                "test-electroco-secret",
                 RestClient.create()
         );
         BillerAdapter.BillerPayRequest request = new BillerAdapter.BillerPayRequest(

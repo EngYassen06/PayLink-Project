@@ -236,11 +236,11 @@ class UnknownPaymentRetryServiceTest {
     @Test
     void twelveSecondBillerResponseLeavesPaymentUnknownWithoutReleasingHold() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/payments", exchange -> {
+        server.createContext("/api/v2/payments", exchange -> {
             try {
                 Thread.sleep(12_000);
                 byte[] body = """
-                        {"paymentRef":"PAY-REF-11","status":"SUCCESS","message":"paid"}
+                        {"transaction_ref":"PAY-REF-11","status":"SUCCESS","message":"paid"}
                         """.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
@@ -254,7 +254,8 @@ class UnknownPaymentRetryServiceTest {
         server.start();
 
         BillerGateway actualGateway = new BillerGatewayImpl(new BillerAdapterFactory(List.of(
-                new ElectroCoAdapter("http://127.0.0.1:" + server.getAddress().getPort())
+                new ElectroCoAdapter("http://127.0.0.1:" + server.getAddress().getPort(),
+                        "test-electroco-secret")
         )));
         UnknownPaymentRetryService service = new UnknownPaymentRetryService(
                 actualGateway,

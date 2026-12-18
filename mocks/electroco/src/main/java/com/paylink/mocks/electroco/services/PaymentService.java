@@ -3,6 +3,7 @@ package com.paylink.mocks.electroco.services;
 import com.paylink.mocks.electroco.common.BadRequestException;
 import com.paylink.mocks.electroco.common.ConflictException;
 import com.paylink.mocks.electroco.common.FailureMode;
+import com.paylink.mocks.electroco.common.ResourceNotFoundException;
 import com.paylink.mocks.electroco.config.SimulationConfig;
 import com.paylink.mocks.electroco.dtos.PaymentRequest;
 import com.paylink.mocks.electroco.dtos.PaymentResponse;
@@ -11,8 +12,9 @@ import com.paylink.mocks.electroco.models.Payment;
 import com.paylink.mocks.electroco.models.enums.BillStatus;
 import com.paylink.mocks.electroco.models.enums.PaymentStatus;
 import com.paylink.mocks.electroco.repositories.PaymentRepository;
-import com.paylink.mocks.electroco.common.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
 
 @Service
 public class PaymentService {
@@ -34,29 +36,30 @@ public class PaymentService {
 
     public PaymentResponse processPayment(PaymentRequest request) {
         simulationService.applyConfiguredDelay();
+        BigDecimal requestedAmount = BigDecimal.valueOf(request.amountPiasters(), 2);
 
-        synchronized (request.meterNumber().intern()) {
-            Payment result = paymentRepository.compute(request.paymentRef(), (ref, existing) -> {
+        synchronized (request.meterId().intern()) {
+            Payment result = paymentRepository.compute(request.transactionRef(), (ref, existing) -> {
                 if (existing != null) {
-                    boolean sameMeter = existing.getMeterNumber().equals(request.meterNumber());
-                    boolean sameAmount = existing.getAmount().compareTo(request.amount()) == 0;
+                    boolean sameMeter = existing.getMeterNumber().equals(request.meterId());
+                    boolean sameAmount = existing.getAmount().compareTo(requestedAmount) == 0;
                     if (sameMeter && sameAmount) {
                         return existing;
                     }
                     throw new ConflictException("Payment reference already exists with different request data");
                 }
 
-                Bill bill = billService.generateBill(request.meterNumber());
+                Bill bill = billService.generateBill(request.meterId());
 
                 if (bill.getStatus() == BillStatus.PAID) {
-                    throw new BadRequestException("Bill is already paid for meter number " + request.meterNumber());
+                    throw new BadRequestException("Bill is already paid for meter number " + request.meterId());
                 }
 
-                if (bill.getAmountDue().compareTo(request.amount()) != 0) {
+                if (bill.getAmountDue().compareTo(requestedAmount) != 0) {
                     throw new BadRequestException("Payment amount must match bill amount due: " + bill.getAmountDue());
                 }
 
-                Payment payment = new Payment(ref, request.meterNumber(), request.amount());
+                Payment payment = new Payment(ref, request.meterId(), requestedAmount);
 
                 if (simulationConfig.getFailureMode() == FailureMode.ALWAYS_FAIL) {
                     payment.setStatus(PaymentStatus.FAILED);
@@ -72,9 +75,9 @@ public class PaymentService {
         }
     }
 
-    public PaymentResponse getPaymentStatus(String paymentRef) {
-        Payment payment = paymentRepository.findByPaymentRef(paymentRef)
-                .orElseThrow(() -> new ResourceNotFoundException("No payment exists for reference " + paymentRef));
+    public PaymentResponse getPaymentStatus(String transactionRef) {
+        Payment payment = paymentRepository.findByPaymentRef(transactionRef)
+                .orElseThrow(() -> new ResourceNotFoundException("No payment exists for reference " + transactionRef));
         return toResponse(payment);
     }
 
@@ -86,7 +89,7 @@ public class PaymentService {
         return new PaymentResponse(
                 p.getPaymentRef(),
                 p.getMeterNumber(),
-                p.getAmount(),
+                p.getAmount().movePointRight(2).longValueExact(),
                 "EGP",
                 p.getStatus(),
                 msg
