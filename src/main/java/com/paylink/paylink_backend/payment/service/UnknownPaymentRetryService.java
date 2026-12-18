@@ -2,6 +2,7 @@ package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.common.entity.PaymentInputValue;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
@@ -12,6 +13,7 @@ import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
@@ -30,6 +32,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -41,6 +44,7 @@ public class UnknownPaymentRetryService {
 
     private final BillerGateway billerGateway;
     private final PaymentRepository paymentRepository;
+    private final PaymentInputValueRepository paymentInputValueRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final SystemConfigRepository systemConfigRepository;
@@ -67,6 +71,13 @@ public class UnknownPaymentRetryService {
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
 
         if (!"Unknown".equals(payment.getStatus())) {
+            return;
+        }
+
+        if (response != null
+                && ("SUCCESS".equals(response.status()) || "FAILED".equals(response.status()))
+                && !matchesStoredPayment(payment, response)) {
+            handleStillUnknown(payment);
             return;
         }
 
@@ -110,6 +121,33 @@ public class UnknownPaymentRetryService {
         } else {
             handleStillUnknown(payment);
         }
+    }
+
+    private boolean matchesStoredPayment(
+            Payment payment,
+            BillerAdapter.BillerPayResponse response
+    ) {
+        String fieldKey = switch (payment.getService().getBiller().getCode().toUpperCase(Locale.ROOT)) {
+            case "ELECTROCO" -> "meter_number";
+            case "AQUACO" -> "billId";
+            case "TOPUPNET" -> "phone_number";
+            default -> null;
+        };
+        PaymentInputValue inputValue = fieldKey == null
+                ? null
+                : paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                        payment.getId(), fieldKey
+                ).orElse(null);
+        return inputValue != null
+                && response.billerReference() != null
+                && response.billerReference().equals(payment.getPaymentReference())
+                && response.amount() != null
+                && response.amount().compareTo(payment.getBillAmount()) == 0
+                && response.currency() != null
+                && payment.getWallet() != null
+                && response.currency().equals(payment.getWallet().getCurrency())
+                && response.customerReference() != null
+                && response.customerReference().equals(inputValue.getValue());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

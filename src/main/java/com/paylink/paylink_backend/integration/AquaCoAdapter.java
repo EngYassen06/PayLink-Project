@@ -55,7 +55,7 @@ public class AquaCoAdapter implements BillerAdapter {
             if (hasFault(document)) {
                 return failedInquiry(faultString(document));
             }
-            Element response = firstElement(document, "GetWaterBillResponse");
+            Element response = soapBodyOperation(document, "GetWaterBillResponse");
             if (response == null) {
                 return unknownInquiry("AquaCo inquiry response was missing");
             }
@@ -68,7 +68,7 @@ public class AquaCoAdapter implements BillerAdapter {
                     text(response, "status")
             );
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError()) {
+            if (ex.getStatusCode().value() == 400) {
                 try {
                     return failedInquiry(faultString(parse(ex.getResponseBodyAsString())));
                 } catch (Exception ignored) {
@@ -100,9 +100,16 @@ public class AquaCoAdapter implements BillerAdapter {
             String responseXml = postSoap(xml);
             Document document = parse(responseXml);
             if (hasFault(document)) {
-                return response("FAILED", request.paymentReference(), faultString(document));
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("FAILED", request.paymentReference(),
+                                faultString(document), null, request.customerReference()),
+                        request.paymentReference(),
+                        request.amount(),
+                        request.customerReference(),
+                        request.currency()
+                );
             }
-            Element response = firstElement(document, "PayWaterBillResponse");
+            Element response = soapBodyOperation(document, "PayWaterBillResponse");
             if (response == null) {
                 return response("UNKNOWN", request.paymentReference(),
                         "AquaCo payment response was missing");
@@ -111,16 +118,32 @@ public class AquaCoAdapter implements BillerAdapter {
             String paymentRef = text(response, "paymentRef");
             String message = text(response, "message");
             if ("PAID".equalsIgnoreCase(status)) {
-                return response("SUCCESS", paymentRef, message);
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("SUCCESS", paymentRef, message, response,
+                                request.customerReference()),
+                        request.paymentReference(),
+                        request.amount(),
+                        request.customerReference(),
+                        request.currency()
+                );
             }
             return response("UNKNOWN", paymentRef, message);
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().is4xxClientError()) {
+            if (ex.getStatusCode().value() == 400) {
                 try {
-                    return response("FAILED", request.paymentReference(),
-                            faultString(parse(ex.getResponseBodyAsString())));
+                    Document document = parse(ex.getResponseBodyAsString());
+                    return BillerAdapter.verifyTerminalResponse(
+                            terminalResponse("FAILED", request.paymentReference(),
+                                    faultString(document), soapBodyOperation(
+                                            document, "PayWaterBillResponse"),
+                                    request.customerReference()),
+                            request.paymentReference(),
+                            request.amount(),
+                            request.customerReference(),
+                            request.currency()
+                    );
                 } catch (Exception ignored) {
-                    return response("FAILED", request.paymentReference(),
+                    return response("UNKNOWN", request.paymentReference(),
                             ex.getResponseBodyAsString());
                 }
             }
@@ -148,14 +171,21 @@ public class AquaCoAdapter implements BillerAdapter {
                 return response("UNKNOWN", paymentRef,
                         "AquaCo status lookup fault: " + faultString(document));
             }
-            Element response = firstElement(document, "GetPaymentStatusResponse");
+            Element response = soapBodyOperation(document, "GetPaymentStatusResponse");
             if (response == null) {
                 return response("UNKNOWN", paymentRef,
                         "AquaCo payment-status response was missing");
             }
             String status = text(response, "status");
             if ("PAID".equalsIgnoreCase(status)) {
-                return response("SUCCESS", text(response, "paymentRef"), null);
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("SUCCESS", text(response, "paymentRef"), null,
+                                response, text(response, "billId")),
+                        paymentRef,
+                        null,
+                        null,
+                        null
+                );
             }
             return response("UNKNOWN", paymentRef, "AquaCo status is " + status);
         } catch (RestClientResponseException ex) {
@@ -238,11 +268,11 @@ public class AquaCoAdapter implements BillerAdapter {
     }
 
     private static boolean hasFault(Document document) {
-        return firstElement(document, "Fault") != null;
+        return soapBodyFault(document) != null;
     }
 
     private static String faultString(Document document) {
-        Element fault = firstElement(document, "Fault");
+        Element fault = soapBodyFault(document);
         if (fault == null) {
             return "AquaCo SOAP fault";
         }
@@ -252,12 +282,67 @@ public class AquaCoAdapter implements BillerAdapter {
                 : string;
     }
 
-    private static Element firstElement(Document document, String tagName) {
-        NodeList nodes = document.getElementsByTagNameNS("*", tagName);
-        if (nodes.getLength() == 0) {
-            nodes = document.getElementsByTagName(tagName);
+    private BillerPayResponse terminalResponse(
+            String status,
+            String reference,
+            String message,
+            Element operation,
+            String fallbackCustomerReference
+    ) {
+        return new BillerPayResponse(
+                status,
+                reference,
+                message,
+                operation == null ? fallbackCustomerReference : text(operation, "billId"),
+                operation == null ? null : decimal(text(operation, "amount")),
+                operation == null ? null : text(operation, "currency")
+        );
+    }
+
+    private static Element soapBodyOperation(Document document, String operationName) {
+        Element body = soapBody(document);
+        if (body == null) {
+            return null;
         }
-        return nodes.getLength() == 0 ? null : (Element) nodes.item(0);
+        for (org.w3c.dom.Node child = body.getFirstChild(); child != null;
+             child = child.getNextSibling()) {
+            if (child instanceof Element element && operationName.equals(element.getLocalName())) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static Element soapBodyFault(Document document) {
+        Element body = soapBody(document);
+        if (body == null) {
+            return null;
+        }
+        for (org.w3c.dom.Node child = body.getFirstChild(); child != null;
+             child = child.getNextSibling()) {
+            if (child instanceof Element element && "Fault".equals(element.getLocalName())) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static Element soapBody(Document document) {
+        Element envelope = document.getDocumentElement();
+        if (envelope == null
+                || !"Envelope".equals(envelope.getLocalName())
+                || !"http://schemas.xmlsoap.org/soap/envelope/".equals(envelope.getNamespaceURI())) {
+            return null;
+        }
+        for (org.w3c.dom.Node child = envelope.getFirstChild(); child != null;
+             child = child.getNextSibling()) {
+            if (child instanceof Element element
+                    && "Body".equals(element.getLocalName())
+                    && "http://schemas.xmlsoap.org/soap/envelope/".equals(element.getNamespaceURI())) {
+                return element;
+            }
+        }
+        return null;
     }
 
     private static String text(Element parent, String tagName) {

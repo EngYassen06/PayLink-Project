@@ -80,10 +80,22 @@ public class ElectroCoAdapter implements BillerAdapter {
                 return response("UNKNOWN", null, "Empty payment response");
             }
             if ("SUCCESS".equalsIgnoreCase(response.status())) {
-                return response("SUCCESS", response.paymentRef(), response.message());
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("SUCCESS", response.paymentRef(), response.message(), response),
+                        request.paymentReference(),
+                        request.amount(),
+                        request.customerReference(),
+                        request.currency()
+                );
             }
             if ("FAILED".equalsIgnoreCase(response.status())) {
-                return response("FAILED", response.paymentRef(), response.message());
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("FAILED", response.paymentRef(), response.message(), response),
+                        request.paymentReference(),
+                        request.amount(),
+                        request.customerReference(),
+                        request.currency()
+                );
             }
             if ("PENDING".equalsIgnoreCase(response.status())) {
                 return response("ACCEPTED", response.paymentRef(), response.message());
@@ -91,7 +103,7 @@ public class ElectroCoAdapter implements BillerAdapter {
             return response("UNKNOWN", response.paymentRef(), response.message());
         } catch (RestClientResponseException ex) {
             HttpStatusCode status = ex.getStatusCode();
-            if (status.is4xxClientError()) {
+            if (status.value() == 400) {
                 return response("FAILED", request.paymentReference(),
                         readableError(ex.getResponseBodyAsString(), "ElectroCo payment rejected"));
             }
@@ -113,10 +125,22 @@ public class ElectroCoAdapter implements BillerAdapter {
                 return response("UNKNOWN", paymentRef, "Empty status response");
             }
             if ("SUCCESS".equalsIgnoreCase(response.status())) {
-                return response("SUCCESS", response.paymentRef(), response.message());
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("SUCCESS", response.paymentRef(), response.message(), response),
+                        paymentRef,
+                        null,
+                        null,
+                        null
+                );
             }
             if ("FAILED".equalsIgnoreCase(response.status())) {
-                return response("FAILED", response.paymentRef(), response.message());
+                return BillerAdapter.verifyTerminalResponse(
+                        terminalResponse("FAILED", response.paymentRef(), response.message(), response),
+                        paymentRef,
+                        null,
+                        null,
+                        null
+                );
             }
             if ("PENDING".equalsIgnoreCase(response.status())) {
                 return response("ACCEPTED", response.paymentRef(), response.message());
@@ -145,6 +169,17 @@ public class ElectroCoAdapter implements BillerAdapter {
 
     private BillerPayResponse response(String status, String reference, String message) {
         return new BillerPayResponse(status, reference, message);
+    }
+
+    private BillerPayResponse terminalResponse(
+            String status,
+            String reference,
+            String message,
+            ElectroPaymentResponse response
+    ) {
+        return new BillerPayResponse(
+                status, reference, message, response.meterNumber(), response.amount(), response.currency()
+        );
     }
 
     private static RestClient createRestClient() {

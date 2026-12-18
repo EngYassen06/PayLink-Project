@@ -3,6 +3,7 @@ package com.paylink.paylink_backend.integration;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
@@ -31,10 +33,14 @@ class BillerIntegrationTests {
                     StandardCharsets.UTF_8));
             if (exchange.getRequestMethod().equals("GET")) {
                 sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-1\",\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
+                        "{\"paymentRef\":\"PL-1\",\"meterNumber\":\"MTR-1\","
+                                + "\"amount\":352.50,\"currency\":\"EGP\","
+                                + "\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
             } else {
                 sendJson(exchange, 200,
-                        "{\"paymentRef\":\"PL-1\",\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
+                        "{\"paymentRef\":\"PL-1\",\"meterNumber\":\"MTR-1\","
+                                + "\"amount\":352.50,\"currency\":\"EGP\","
+                                + "\"status\":\"SUCCESS\",\"message\":\"confirmed\"}");
             }
         });
         server.start();
@@ -92,6 +98,7 @@ class BillerIntegrationTests {
                             <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
                               <soap:Body><PayWaterBillResponse>
                                 <paymentRef>PL-WTR-1</paymentRef><billId>AQ-1</billId>
+                                <amount>145.50</amount><currency>EGP</currency>
                                 <status>PAID</status><message>Water bill paid successfully</message>
                               </PayWaterBillResponse></soap:Body>
                             </soap:Envelope>
@@ -110,7 +117,7 @@ class BillerIntegrationTests {
                         <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
                           <soap:Body><GetPaymentStatusResponse>
                             <paymentRef>PL-WTR-1</paymentRef><billId>AQ-1</billId>
-                            <status>PAID</status><amount>145.50</amount>
+                            <status>PAID</status><amount>145.50</amount><currency>EGP</currency>
                           </GetPaymentStatusResponse></soap:Body>
                         </soap:Envelope>
                         """);
@@ -136,7 +143,7 @@ class BillerIntegrationTests {
         BillerAdapter.BillerPayResponse refused = adapter.pay(new BillerAdapter.BillerPayRequest(
                 3L, "PL-WTR-2", "AQUACO", "AQ-1", new BigDecimal("500.00")
         ));
-        assertEquals("FAILED", refused.status());
+        assertEquals("UNKNOWN", refused.status());
         assertTrue(refused.message().contains("exceeds bill amount"));
 
         BillerAdapter.BillerPayResponse status = adapter.queryStatus("PL-WTR-1");
@@ -164,6 +171,50 @@ class BillerIntegrationTests {
     }
 
     @Test
+    void adaptersTreatMissingOrMismatchedTerminalEchoesAsUnknown() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/payments", exchange ->
+                sendJson(exchange, 200,
+                        "{\"paymentRef\":\"PL-VERIFY\",\"status\":\"SUCCESS\"}")
+        );
+        server.createContext("/api/v1/topups", exchange ->
+                sendJson(exchange, 200, """
+                        {"paymentRef":"PL-VERIFY","phoneNumber":"01099999999",
+                         "amount":20.00,"currency":"EGP","status":"SUCCESS"}
+                        """)
+        );
+        server.createContext("/ws/water", exchange -> sendXml(exchange, 200, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><PayWaterBillResponse>
+                    <paymentRef>PL-VERIFY</paymentRef><billId>AQ-VERIFY</billId>
+                    <amount>20.00</amount><status>PAID</status>
+                  </PayWaterBillResponse></soap:Body>
+                </soap:Envelope>
+                """));
+        server.start();
+
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        BillerAdapter.BillerPayRequest request = new BillerAdapter.BillerPayRequest(
+                11L, "PL-VERIFY", "ELECTROCO", "MTR-VERIFY",
+                new BigDecimal("20.00"), "EGP"
+        );
+        assertEquals("UNKNOWN", new ElectroCoAdapter(baseUrl, RestClient.create())
+                .pay(request).status());
+        assertEquals("UNKNOWN", new TopUpNetAdapter(baseUrl, "test-secret", RestClient.create())
+                .pay(new BillerAdapter.BillerPayRequest(
+                        12L, "PL-VERIFY", "TOPUPNET", "01012345678",
+                        new BigDecimal("20.00"), "EGP"
+                )).status());
+        assertEquals("UNKNOWN", new AquaCoAdapter(baseUrl, RestClient.create())
+                .pay(new BillerAdapter.BillerPayRequest(
+                        13L, "PL-VERIFY", "AQUACO", "AQ-VERIFY",
+                        new BigDecimal("20.00"), "EGP"
+                )).status());
+
+        server.stop(0);
+    }
+
+    @Test
     void topUpNetMapsAcceptedAndQueryStatuses() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<String> receivedRequest = new AtomicReference<>();
@@ -179,7 +230,9 @@ class BillerIntegrationTests {
             } else {
                 sendJson(exchange, 200,
                         "{\"paymentRef\":\"PL-TOP-1\",\"status\":\"SUCCESS\","
-                                + "\"message\":\"completed\",\"callbackDelivered\":true}");
+                                + "\"phoneNumber\":\"01012345678\",\"amount\":50.00,"
+                                + "\"currency\":\"EGP\",\"message\":\"completed\","
+                                + "\"callbackDelivered\":true}");
             }
         });
         server.start();
@@ -225,7 +278,8 @@ class BillerIntegrationTests {
         aqua.createContext("/ws/water", exchange -> sendXml(exchange, 200, """
                 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
                   <soap:Body><PayWaterBillResponse>
-                    <paymentRef>PL-WTR-OK</paymentRef><status>PAID</status>
+                    <paymentRef>PL-WTR-OK</paymentRef><billId>AQ-OK</billId>
+                    <amount>10.00</amount><currency>EGP</currency><status>PAID</status>
                   </PayWaterBillResponse></soap:Body>
                 </soap:Envelope>
                 """));
@@ -277,6 +331,87 @@ class BillerIntegrationTests {
         assertEquals("SUCCESS", response.status());
         assertEquals("GAS-REF-1", response.billerReference());
         assertNotNull(factory.getAdapter("  gasco "));
+    }
+
+    @Test
+    void submit409AndAmbiguousClientErrorsRemainUnknown() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger calls = new AtomicInteger();
+        server.createContext("/api/v1/payments", exchange ->
+                sendJson(exchange, calls.incrementAndGet() == 1 ? 409 : 422,
+                        "{\"message\":\"request outcome is ambiguous\"}")
+        );
+        server.createContext("/api/v1/topups", exchange ->
+                sendJson(exchange, 409, "{\"message\":\"duplicate reference\"}")
+        );
+        server.createContext("/ws/water", exchange -> sendXml(exchange, 409, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><soap:Fault>
+                    <faultcode>soap:Client</faultcode><faultstring>Payment reference conflict</faultstring>
+                  </soap:Fault></soap:Body>
+                </soap:Envelope>
+                """));
+        server.start();
+
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        ElectroCoAdapter adapter = new ElectroCoAdapter(
+                baseUrl,
+                RestClient.create()
+        );
+        BillerAdapter.BillerPayRequest request = new BillerAdapter.BillerPayRequest(
+                8L, "PL-CONFLICT", "ELECTROCO", "MTR-8", new BigDecimal("20.00"), "EGP"
+        );
+        assertEquals("UNKNOWN", adapter.pay(request).status());
+        assertEquals("UNKNOWN", adapter.pay(request).status());
+        assertEquals("UNKNOWN", new TopUpNetAdapter(baseUrl, "test-secret", RestClient.create())
+                .pay(new BillerAdapter.BillerPayRequest(
+                        14L, "PL-CONFLICT", "TOPUPNET", "01012345678",
+                        new BigDecimal("20.00"), "EGP"
+                )).status());
+        assertEquals("UNKNOWN", new AquaCoAdapter(baseUrl, RestClient.create())
+                .pay(new BillerAdapter.BillerPayRequest(
+                        15L, "PL-CONFLICT", "AQUACO", "AQ-15",
+                        new BigDecimal("20.00"), "EGP"
+                )).status());
+        server.stop(0);
+    }
+
+    @Test
+    void topUpNetMissingApiSecretIsConfigurationError() {
+        TopUpNetAdapter adapter = new TopUpNetAdapter(
+                "http://127.0.0.1:1",
+                " ",
+                RestClient.create()
+        );
+        assertThrows(IllegalStateException.class, () -> adapter.pay(
+                new BillerAdapter.BillerPayRequest(
+                        9L, "PL-NO-KEY", "TOPUPNET", "01012345678",
+                        new BigDecimal("20.00"), "EGP"
+                )
+        ));
+    }
+
+    @Test
+    void aquaCoIgnoresNestedResponseOperationOutsideSoapBody() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ws/water", exchange -> sendXml(exchange, 200, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><wrapper><PayWaterBillResponse>
+                    <paymentRef>PL-NESTED</paymentRef><billId>AQ-1</billId>
+                    <amount>10.00</amount><currency>EGP</currency><status>PAID</status>
+                  </PayWaterBillResponse></wrapper></soap:Body>
+                </soap:Envelope>
+                """));
+        server.start();
+
+        AquaCoAdapter adapter = new AquaCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                RestClient.create()
+        );
+        assertEquals("UNKNOWN", adapter.pay(new BillerAdapter.BillerPayRequest(
+                10L, "PL-NESTED", "AQUACO", "AQ-1", new BigDecimal("10.00"), "EGP"
+        )).status());
+        server.stop(0);
     }
 
     private static void sendJson(

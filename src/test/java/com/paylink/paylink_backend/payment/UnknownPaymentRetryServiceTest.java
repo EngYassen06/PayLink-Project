@@ -5,8 +5,10 @@ import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayResponse;
 import com.paylink.paylink_backend.common.entity.BillerService;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.common.entity.PaymentInputValue;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
+import com.paylink.paylink_backend.common.entity.Wallet;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
@@ -15,6 +17,7 @@ import com.paylink.paylink_backend.integration.BillerGatewayImpl;
 import com.paylink.paylink_backend.integration.ElectroCoAdapter;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
@@ -50,6 +53,8 @@ class UnknownPaymentRetryServiceTest {
     @Mock
     private PaymentRepository paymentRepository;
     @Mock
+    private PaymentInputValueRepository paymentInputValueRepository;
+    @Mock
     private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     @Mock
     private OutboxEventRepository outboxEventRepository;
@@ -67,6 +72,7 @@ class UnknownPaymentRetryServiceTest {
         retryService = new UnknownPaymentRetryService(
                 billerGateway,
                 paymentRepository,
+                paymentInputValueRepository,
                 paymentStatusHistoryRepository,
                 outboxEventRepository,
                 systemConfigRepository,
@@ -109,14 +115,13 @@ class UnknownPaymentRetryServiceTest {
     void applyResult_whenBillerReturnsSuccess_completesPaymentCapturesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(1L, 0);
         BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
-        when(response.status()).thenReturn("SUCCESS");
-        when(response.billerReference()).thenReturn("BILLER-REF-123");
+        stubVerifiedResponse(response, payment, "SUCCESS");
         when(paymentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
         retryService.applyResult(1L, response);
 
         assertEquals("Completed", payment.getStatus());
-        assertEquals("BILLER-REF-123", payment.getBillerReference());
+        assertEquals(payment.getPaymentReference(), payment.getBillerReference());
         assertNull(payment.getNextActionAt());
 
         verify(walletService).captureHold("PAY-REF-1");
@@ -126,14 +131,14 @@ class UnknownPaymentRetryServiceTest {
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_COMPLETED", outboxCaptor.getValue().getEventType());
-        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER-REF-123"));
+        assertTrue(outboxCaptor.getValue().getPayload().contains(payment.getPaymentReference()));
     }
 
     @Test
     void applyResult_whenBillerReturnsFailed_failsAndRefundsPaymentReleasesHoldAndRecordsOutbox() {
         Payment payment = buildUnknownPayment(2L, 0);
         BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
-        when(response.status()).thenReturn("FAILED");
+        stubVerifiedResponse(response, payment, "FAILED");
         when(paymentRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(payment));
 
         retryService.applyResult(2L, response);
@@ -204,6 +209,29 @@ class UnknownPaymentRetryServiceTest {
     }
 
     @Test
+    void applyResult_whenTerminalPayloadDoesNotMatchStoredPayment_keepsHoldUnknown() {
+        Payment payment = buildUnknownPayment(12L, 0);
+        BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
+        when(response.status()).thenReturn("SUCCESS");
+        when(response.billerReference()).thenReturn(payment.getPaymentReference());
+        when(response.amount()).thenReturn(new BigDecimal("101.00"));
+        PaymentInputValue input = new PaymentInputValue();
+        input.setValue("MTR-TEST");
+        when(paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                payment.getId(), "meter_number"
+        )).thenReturn(Optional.of(input));
+        when(paymentRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(payment));
+        when(systemConfigRepository.findById(any())).thenReturn(Optional.empty());
+
+        retryService.applyResult(12L, response);
+
+        assertEquals("Unknown", payment.getStatus());
+        assertEquals(1, payment.getRetryCount());
+        verify(walletService, never()).captureHold(any());
+        verify(walletService, never()).releaseHold(any());
+    }
+
+    @Test
     void twelveSecondBillerResponseLeavesPaymentUnknownWithoutReleasingHold() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/v1/payments", exchange -> {
@@ -229,6 +257,7 @@ class UnknownPaymentRetryServiceTest {
         UnknownPaymentRetryService service = new UnknownPaymentRetryService(
                 actualGateway,
                 paymentRepository,
+                paymentInputValueRepository,
                 paymentStatusHistoryRepository,
                 outboxEventRepository,
                 systemConfigRepository,
@@ -277,7 +306,7 @@ class UnknownPaymentRetryServiceTest {
     void applyResult_whenWalletThrows_propagatesAndRecordFailedAttemptIncrementsRetry() {
         Payment payment = buildUnknownPayment(7L, 0);
         BillerAdapter.BillerPayResponse response = mock(BillerAdapter.BillerPayResponse.class);
-        when(response.status()).thenReturn("FAILED");
+        stubVerifiedResponse(response, payment, "FAILED");
         when(paymentRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(payment));
         doThrow(new RuntimeException("Wallet unavailable")).when(walletService).releaseHold("PAY-REF-7");
 
@@ -316,8 +345,7 @@ class UnknownPaymentRetryServiceTest {
         payment.setAgent(agent);
 
         BillerPayResponse response = mock(BillerPayResponse.class);
-        when(response.status()).thenReturn("SUCCESS");
-        when(response.billerReference()).thenReturn("BILLER-REF-AGENT");
+        stubVerifiedResponse(response, payment, "SUCCESS");
         when(paymentRepository.findByIdForUpdate(8L)).thenReturn(Optional.of(payment));
 
         retryService.applyResult(8L, response);
@@ -355,6 +383,26 @@ class UnknownPaymentRetryServiceTest {
         payment.setFeeAmount(new BigDecimal("5.00"));
         payment.setService(service);
         payment.setCustomer(customer);
+        Wallet wallet = new Wallet();
+        wallet.setCurrency("EGP");
+        payment.setWallet(wallet);
         return payment;
+    }
+
+    private void stubVerifiedResponse(
+            BillerAdapter.BillerPayResponse response,
+            Payment payment,
+            String status
+    ) {
+        when(response.status()).thenReturn(status);
+        when(response.billerReference()).thenReturn(payment.getPaymentReference());
+        when(response.amount()).thenReturn(payment.getBillAmount());
+        when(response.customerReference()).thenReturn("MTR-TEST");
+        when(response.currency()).thenReturn("EGP");
+        PaymentInputValue input = new PaymentInputValue();
+        input.setValue("MTR-TEST");
+        when(paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                payment.getId(), "meter_number"
+        )).thenReturn(Optional.of(input));
     }
 }

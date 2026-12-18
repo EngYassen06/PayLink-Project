@@ -47,6 +47,7 @@ import java.net.InetSocketAddress;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -83,6 +84,8 @@ class PaymentServiceTest {
     private Wallet wallet;
     private BillerService billerService;
     private PaymentRequest request;
+    private final Map<String, String> savedInputValues = new HashMap<>();
+    private final Map<String, Payment> savedPayments = new HashMap<>();
 
     private static final String EMAIL = "sara@paylink.com";
     private static final String IDEMPOTENCY_KEY = "idem-key-123";
@@ -134,6 +137,25 @@ class PaymentServiceTest {
     private void stubCommonHappySetup() {
         stubCommonSetup();
 
+        lenient().when(paymentInputValueRepository.save(any(PaymentInputValue.class)))
+                .thenAnswer(invocation -> {
+                    PaymentInputValue value = invocation.getArgument(0);
+                    savedInputValues.put(
+                            value.getServiceInputField().getFieldKey(), value.getValue());
+                    return value;
+                });
+        lenient().when(paymentInputValueRepository
+                .findByPayment_IdAndServiceInputField_FieldKey(anyLong(), anyString()))
+                .thenAnswer(invocation -> {
+                    String value = savedInputValues.get(invocation.getArgument(1));
+                    if (value == null) {
+                        return Optional.empty();
+                    }
+                    PaymentInputValue inputValue = new PaymentInputValue();
+                    inputValue.setValue(value);
+                    return Optional.of(inputValue);
+                });
+
         when(feeService.calculateFee(any(FeeRule.class), eq(new BigDecimal("350.00"))))
                 .thenReturn(new FeeBreakdown(
                         new BigDecimal("350.00"),
@@ -146,18 +168,20 @@ class PaymentServiceTest {
             if (p.getId() == null) {
                 p.setId(100L);
             }
+            savedPayments.put(p.getPaymentReference(), p);
             return p;
         });
+        lenient().when(paymentRepository.findByPaymentReferenceForUpdate(anyString()))
+                .thenAnswer(invocation -> Optional.ofNullable(
+                        savedPayments.get(invocation.getArgument(0))));
     }
 
     @Test
     void createPayment_happyPath_completesAndCapturesHoldAndRecordsOutbox() {
         stubCommonHappySetup();
 
-        BillerPayResponse billerResponse = mock(BillerPayResponse.class);
-        when(billerResponse.status()).thenReturn("SUCCESS");
-        when(billerResponse.billerReference()).thenReturn("BILLER-REF-999");
-        when(billerGateway.pay(any(BillerPayRequest.class))).thenReturn(billerResponse);
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation ->
+                verifiedResponse(invocation.getArgument(0), "SUCCESS"));
 
         PaymentResponse result = paymentService.createPayment(IDEMPOTENCY_KEY, request, EMAIL);
 
@@ -169,7 +193,7 @@ class PaymentServiceTest {
         ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertEquals("PAYMENT_COMPLETED", outboxCaptor.getValue().getEventType());
-        assertTrue(outboxCaptor.getValue().getPayload().contains("BILLER-REF-999"));
+        assertTrue(outboxCaptor.getValue().getPayload().contains("\"billerReference\":\"PAY-"));
 
         verify(paymentStatusHistoryRepository, times(4)).save(any(PaymentStatusHistory.class));
 
@@ -184,9 +208,8 @@ class PaymentServiceTest {
     void createPayment_billerFails_releasesHoldAndRecordsFailedOutbox() {
         stubCommonHappySetup();
 
-        BillerPayResponse billerResponse = mock(BillerPayResponse.class);
-        when(billerResponse.status()).thenReturn("FAILED");
-        when(billerGateway.pay(any(BillerPayRequest.class))).thenReturn(billerResponse);
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation ->
+                verifiedResponse(invocation.getArgument(0), "FAILED"));
 
         PaymentResponse result = paymentService.createPayment(IDEMPOTENCY_KEY, request, EMAIL);
 
@@ -247,6 +270,44 @@ class PaymentServiceTest {
 
         verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
         verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
+    void createPayment_rejectsExcessAmountScaleBeforePersistenceOrHold() {
+        PaymentRequest invalidAmount = new PaymentRequest(
+                10,
+                new BigDecimal("350.001"),
+                null,
+                Map.of(100, "MTR-1001")
+        );
+
+        assertThrows(IllegalArgumentException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, invalidAmount, EMAIL));
+
+        verifyNoInteractions(paymentRepository, walletService, billerGateway);
+    }
+
+    @Test
+    void createPayment_mismatchedTerminalProviderDataStaysUnknownAndKeepsHold() {
+        stubCommonHappySetup();
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation -> {
+            BillerPayRequest payRequest = invocation.getArgument(0);
+            return new BillerPayResponse(
+                    "SUCCESS",
+                    payRequest.paymentReference(),
+                    "paid",
+                    payRequest.customerReference(),
+                    new BigDecimal("351.00"),
+                    payRequest.currency()
+            );
+        });
+
+        PaymentResponse result = paymentService.createPayment(IDEMPOTENCY_KEY, request, EMAIL);
+
+        assertEquals("Unknown", result.status());
+        verify(walletService).holdFunds(eq(1L), eq(new BigDecimal("352.50")), anyString());
+        verify(walletService, never()).captureHold(anyString());
+        verify(walletService, never()).releaseHold(anyString());
     }
 
     @Test
@@ -324,10 +385,8 @@ class PaymentServiceTest {
                 2
         );
 
-        BillerPayResponse billerResponse = mock(BillerPayResponse.class);
-        when(billerResponse.status()).thenReturn("SUCCESS");
-        when(billerResponse.billerReference()).thenReturn("BILLER-REF-999");
-        when(billerGateway.pay(any(BillerPayRequest.class))).thenReturn(billerResponse);
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation ->
+                verifiedResponse(invocation.getArgument(0), "SUCCESS"));
 
         PaymentResponse result = paymentService.createPayment(
                 IDEMPOTENCY_KEY,
@@ -528,22 +587,28 @@ class PaymentServiceTest {
         AtomicReference<String> aquaBody = new AtomicReference<>();
         AtomicReference<String> topUpBody = new AtomicReference<>();
         server.createContext("/api/v1/payments", exchange -> {
-            electroBody.set(readBody(exchange));
-            sendResponse(exchange, 200, "application/json", """
-                    {"paymentRef":"PAY-REF","meterNumber":"MTR-123",
-                     "status":"SUCCESS","message":"paid"}
-                    """);
+            String body = readBody(exchange);
+            electroBody.set(body);
+            String paymentRef = body.split("\"paymentRef\":\"")[1].split("\"")[0];
+            String meterNumber = body.split("\"meterNumber\":\"")[1].split("\"")[0];
+            String amount = body.split("\"amount\":")[1].split("[,}]")[0];
+            sendResponse(exchange, 200, "application/json",
+                    "{\"paymentRef\":\"" + paymentRef + "\",\"meterNumber\":\""
+                            + meterNumber + "\",\"amount\":" + amount
+                            + ",\"currency\":\"EGP\",\"status\":\"SUCCESS\",\"message\":\"paid\"}");
         });
         server.createContext("/ws/water", exchange -> {
-            aquaBody.set(readBody(exchange));
-            sendResponse(exchange, 200, "application/xml", """
-                    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-                      <soap:Body><PayWaterBillResponse>
-                        <paymentRef>PAY-REF</paymentRef><status>PAID</status>
-                        <message>paid</message>
-                      </PayWaterBillResponse></soap:Body>
-                    </soap:Envelope>
-                    """);
+            String body = readBody(exchange);
+            aquaBody.set(body);
+            String paymentRef = extractXmlValue(body, "paymentRef");
+            String billId = extractXmlValue(body, "billId");
+            String amount = extractXmlValue(body, "amount");
+            sendResponse(exchange, 200, "application/xml",
+                    "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">"
+                            + "<soap:Body><PayWaterBillResponse><paymentRef>" + paymentRef
+                            + "</paymentRef><billId>" + billId + "</billId><amount>" + amount
+                            + "</amount><currency>EGP</currency><status>PAID</status>"
+                            + "<message>paid</message></PayWaterBillResponse></soap:Body></soap:Envelope>");
         });
         server.createContext("/api/v1/topups", exchange -> {
             topUpBody.set(readBody(exchange));
@@ -607,11 +672,12 @@ class PaymentServiceTest {
         PaymentResponse topUpResult = service.createPayment(
                 "topup-input",
                 new PaymentRequest(10, new BigDecimal("350.00"), null,
-                        Map.of(100, "01012345678")),
+                        Map.of(100, " 01012345678 ")),
                 EMAIL
         );
         assertEquals("Unknown", topUpResult.status());
         assertTrue(topUpBody.get().contains("\"phoneNumber\":\"01012345678\""));
+        assertEquals("01012345678", savedInputValues.get("phone_number"));
         server.stop(0);
     }
 
@@ -800,10 +866,8 @@ class PaymentServiceTest {
                 ))
                 .thenReturn(Optional.of(promotion));
 
-        BillerPayResponse billerResponse = mock(BillerPayResponse.class);
-        when(billerResponse.status()).thenReturn("SUCCESS");
-        when(billerResponse.billerReference()).thenReturn("BILLER-REF-999");
-        when(billerGateway.pay(any(BillerPayRequest.class))).thenReturn(billerResponse);
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation ->
+                verifiedResponse(invocation.getArgument(0), "SUCCESS"));
 
         PaymentResponse result = paymentService.createPayment(
                 IDEMPOTENCY_KEY,
@@ -824,5 +888,20 @@ class PaymentServiceTest {
         verify(paymentRepository, atLeastOnce()).save(argThat(payment ->
                 payment.getFeeAmount().compareTo(BigDecimal.ZERO) == 0
         ));
+    }
+
+    private BillerPayResponse verifiedResponse(BillerPayRequest request, String status) {
+        return new BillerPayResponse(
+                status,
+                request.paymentReference(),
+                "provider response",
+                request.customerReference(),
+                request.amount(),
+                request.currency()
+        );
+    }
+
+    private String extractXmlValue(String xml, String tagName) {
+        return xml.split("<" + tagName + ">")[1].split("</" + tagName + ">")[0];
     }
 }

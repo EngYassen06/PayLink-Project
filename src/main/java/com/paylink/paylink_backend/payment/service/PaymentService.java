@@ -26,23 +26,29 @@ import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
 import com.paylink.paylink_backend.wallet.WalletService;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
@@ -61,6 +67,12 @@ public class PaymentService {
     private final FeeService feeService;
     private final ServiceInputFieldRepository serviceInputFieldRepository;
     private final ObjectMapper objectMapper;
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
 
     public PaymentResponse getPayment(String paymentReference, String email) {
         Payment payment = paymentRepository
@@ -95,24 +107,62 @@ public class PaymentService {
                 .toList();
     }
 
-    @Transactional(noRollbackFor = {
-            FraudCheckException.class,
-            InsufficientFundsException.class
-    })
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PaymentResponse createPayment(String idempotencyKey, PaymentRequest request, String email) {
         return createPaymentWithStatus(idempotencyKey, request, email).response();
     }
 
-    @Transactional(noRollbackFor = {
-            FraudCheckException.class,
-            InsufficientFundsException.class
-    })
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PaymentCreationResult createPaymentWithStatus(String idempotencyKey, PaymentRequest request, String email) {
+        BigDecimal billAmount = canonicalizeBillAmount(request.billAmount());
+        Map<Integer, String> canonicalInputValues = canonicalizeInputValues(request.inputValues());
+        PaymentRequest canonicalRequest = new PaymentRequest(
+                request.serviceId(),
+                billAmount,
+                request.promotionId(),
+                canonicalInputValues,
+                request.agentId()
+        );
+        PreparedPayment prepared = inTransaction(
+                () -> preparePayment(idempotencyKey, canonicalRequest, email)
+        );
+        if (prepared.rejection() != null) {
+            throw prepared.rejection();
+        }
+        if (prepared.existingResponse() != null) {
+            return new PaymentCreationResult(prepared.existingResponse(), false);
+        }
+
+        BillerAdapter.BillerPayResponse response;
+        try {
+            response = billerGateway.pay(prepared.billerRequest());
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            response = new BillerAdapter.BillerPayResponse(
+                    "UNKNOWN", prepared.paymentReference(), ex.getMessage()
+            );
+        }
+
+        BillerAdapter.BillerPayResponse billerResponse = response;
+        PaymentResponse finalized = inTransaction(
+                () -> finalizePayment(prepared.paymentReference(), billerResponse)
+        );
+        return new PaymentCreationResult(finalized, true);
+    }
+
+    private PreparedPayment preparePayment(
+            String idempotencyKey,
+            PaymentRequest request,
+            String email
+    ) {
         Optional<Payment> existingPayment =
                 paymentRepository.findByIdempotencyKeyAndCustomerEmail(idempotencyKey, email);
 
         if (existingPayment.isPresent()) {
-            return new PaymentCreationResult(PaymentResponse.from(existingPayment.get()), false);
+            return new PreparedPayment(
+                    PaymentResponse.from(existingPayment.get()), null, null, null
+            );
         }
 
         User customer = userRepository.findByEmail(email)
@@ -135,6 +185,7 @@ public class PaymentService {
         }
 
         Instant now = Instant.now();
+        BigDecimal billAmount = request.billAmount();
 
         Promotion promotion = promotionRepository
                 .findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
@@ -146,7 +197,7 @@ public class PaymentService {
 
         FeeBreakdown feeBreakdown = feeService.calculateFee(
                 service.getFeeRule(),
-                request.billAmount()
+                billAmount
         );
 
         BigDecimal feeAmount = feeBreakdown.feeAmount();
@@ -154,7 +205,7 @@ public class PaymentService {
 
         if (promotion != null) {
             feeAmount = BigDecimal.ZERO.setScale(2);
-            totalAmount = request.billAmount().add(feeAmount);
+            totalAmount = billAmount.add(feeAmount);
         }
 
         Payment payment = new Payment();
@@ -165,7 +216,7 @@ public class PaymentService {
         payment.setPromotion(promotion);
         payment.setPaymentReference("PAY-" + UUID.randomUUID());
         payment.setIdempotencyKey(idempotencyKey);
-        payment.setBillAmount(request.billAmount());
+        payment.setBillAmount(billAmount);
         payment.setFeeAmount(feeAmount);
         payment.setStatus("Initiated");
         payment.setRetryCount(0);
@@ -178,7 +229,7 @@ public class PaymentService {
         savePaymentInputValues(payment, request.inputValues());
 
         try {
-            fraudService.validatePayment(customer.getUserId(), request.billAmount());
+            fraudService.validatePayment(customer.getUserId(), billAmount);
             walletService.holdFunds(
                     customer.getUserId().longValue(),
                     totalAmount,
@@ -193,7 +244,7 @@ public class PaymentService {
 
             recordStatusHistory(payment, "Initiated", "Rejected", "FRAUD_CHECK_FAILED", null);
             recordFailedOutboxEvent(payment, ex.getMessage());
-            throw ex;
+            return new PreparedPayment(PaymentResponse.from(payment), ex, null, null);
         } catch (InsufficientFundsException ex) {
             PaymentStateFactory.from(payment.getStatus()).reject(payment);
             payment.setFailureCode("INSUFFICIENT_FUNDS");
@@ -203,7 +254,7 @@ public class PaymentService {
 
             recordStatusHistory(payment, "Initiated", "Rejected", "INSUFFICIENT_FUNDS", null);
             recordFailedOutboxEvent(payment, ex.getMessage());
-            throw ex;
+            return new PreparedPayment(PaymentResponse.from(payment), ex, null, null);
         }
 
         PaymentStateFactory.from(payment.getStatus()).holdFunds(payment);
@@ -216,26 +267,41 @@ public class PaymentService {
         paymentRepository.save(payment);
         recordStatusHistory(payment, "FundsHeld", "SentToBiller", "SENT_TO_BILLER", null);
 
-        BillerAdapter.BillerPayResponse response;
-        try {
-            response = billerGateway.pay(new BillerAdapter.BillerPayRequest(
-                    payment.getId(),
-                    payment.getPaymentReference(),
-                    service.getBiller().getCode(),
-                    customerReference,
-                    payment.getBillAmount()
-            ));
-        } catch (Exception ex) {
-            PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);
-            payment.setFailureCode("BILLER_TIMEOUT");
-            payment.setFailureMessage(ex.getMessage());
-            payment.setUpdatedAt(Instant.now());
-            payment.setNextActionAt(Instant.now().plusSeconds(60));
-            paymentRepository.save(payment);
-            recordStatusHistory(payment, "SentToBiller", "Unknown", "BILLER_TIMEOUT", null);
-            return new PaymentCreationResult(PaymentResponse.from(payment), true);
-        }
+        return new PreparedPayment(
+                null,
+                null,
+                payment.getPaymentReference(),
+                new BillerAdapter.BillerPayRequest(
+                        payment.getId(),
+                        payment.getPaymentReference(),
+                        service.getBiller().getCode(),
+                        customerReference,
+                        payment.getBillAmount(),
+                        wallet.getCurrency()
+                )
+        );
+    }
 
+    private PaymentResponse finalizePayment(
+            String paymentReference,
+            BillerAdapter.BillerPayResponse response
+    ) {
+        Payment payment = paymentRepository.findByPaymentReferenceForUpdate(paymentReference)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found for reference: " + paymentReference));
+
+        if (response != null
+                && ("SUCCESS".equals(response.status()) || "FAILED".equals(response.status()))
+                && !matchesStoredPayment(payment, response)) {
+            response = new BillerAdapter.BillerPayResponse(
+                    "UNKNOWN",
+                    response.billerReference(),
+                    "Terminal biller response did not match the stored payment",
+                    response.customerReference(),
+                    response.amount(),
+                    response.currency()
+            );
+        }
         if (response != null && "SUCCESS".equals(response.status())) {
             PaymentStateFactory.from(payment.getStatus()).complete(payment);
             payment.setBillerReference(response.billerReference());
@@ -282,7 +348,61 @@ public class PaymentService {
             recordStatusHistory(payment, "SentToBiller", "Unknown", "BILLER_TIMEOUT", null);
         }
 
-        return new PaymentCreationResult(PaymentResponse.from(payment), true);
+        return PaymentResponse.from(payment);
+    }
+
+    private boolean matchesStoredPayment(
+            Payment payment,
+            BillerAdapter.BillerPayResponse response
+    ) {
+        String billerCode = payment.getService().getBiller().getCode();
+        String fieldKey = switch (billerCode.toUpperCase(Locale.ROOT)) {
+            case "ELECTROCO" -> "meter_number";
+            case "AQUACO" -> "billId";
+            case "TOPUPNET" -> "phone_number";
+            default -> null;
+        };
+        Optional<String> expectedCustomerReference = fieldKey == null
+                ? Optional.empty()
+                : paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                        payment.getId(), fieldKey
+                ).map(PaymentInputValue::getValue);
+        return response.billerReference() != null
+                && response.billerReference().equals(payment.getPaymentReference())
+                && response.amount() != null
+                && response.amount().compareTo(payment.getBillAmount()) == 0
+                && response.currency() != null
+                && response.currency().equals(payment.getWallet().getCurrency())
+                && response.customerReference() != null
+                && expectedCustomerReference.isPresent()
+                && response.customerReference().equals(expectedCustomerReference.get());
+    }
+
+    private <T> T inTransaction(Supplier<T> operation) {
+        return transactionTemplate == null
+                ? operation.get()
+                : transactionTemplate.execute(status -> operation.get());
+    }
+
+    private BigDecimal canonicalizeBillAmount(BigDecimal amount) {
+        if (amount == null
+                || amount.signum() <= 0
+                || amount.scale() > 2
+                || amount.setScale(2, RoundingMode.UNNECESSARY).precision() > 18) {
+            throw new IllegalArgumentException(
+                    "Bill amount must be positive and fit DECIMAL(18,2) without rounding");
+        }
+        return amount.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private Map<Integer, String> canonicalizeInputValues(Map<Integer, String> inputValues) {
+        if (inputValues == null || inputValues.isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, String> canonicalValues = new LinkedHashMap<>();
+        inputValues.forEach((fieldId, value) ->
+                canonicalValues.put(fieldId, value == null ? null : value.trim()));
+        return canonicalValues;
     }
 
     @Transactional
@@ -495,6 +615,23 @@ public class PaymentService {
             throw new IllegalArgumentException(
                     requiredField.getLabel() + " is required");
         }
-        return customerReference.trim();
+        String validationPattern = requiredField.getValidationPattern();
+        if (validationPattern != null && !customerReference.matches(validationPattern)) {
+            throw new IllegalArgumentException(
+                    requiredField.getLabel() + " has an invalid format");
+        }
+        if ("TOPUPNET".equalsIgnoreCase(service.getBiller().getCode())
+                && !customerReference.matches("^01[0125][0-9]{8}$")) {
+            throw new IllegalArgumentException("Phone number has an invalid Egyptian mobile format");
+        }
+        return customerReference;
+    }
+
+    private record PreparedPayment(
+            PaymentResponse existingResponse,
+            RuntimeException rejection,
+            String paymentReference,
+            BillerAdapter.BillerPayRequest billerRequest
+    ) {
     }
 }
