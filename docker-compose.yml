@@ -3,16 +3,14 @@ services:
     image: mysql:8.0
     container_name: paylink-mysql
     environment:
-      MYSQL_DATABASE: paylink
-      MYSQL_USER: paylink_user
-      MYSQL_PASSWORD: paylink_pass
-      MYSQL_ROOT_PASSWORD: root_password
-    ports:
-      - "3306:3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?must be set}
+      MYSQL_USER: ${MYSQL_USER:?must be set}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?must be set}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?must be set}
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_password"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:?must be set}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -24,11 +22,8 @@ services:
     image: rabbitmq:3.13-management-alpine
     container_name: paylink-rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: paylink_user
-      RABBITMQ_DEFAULT_PASS: paylink_pass
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?must be set}
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -40,24 +35,22 @@ services:
   electroco:
     build: ./mocks/electroco
     container_name: paylink-electroco
-    ports:
-      - "9001:9001"
     networks:
       - paylink-net
 
   aquaco:
       build: ./mocks/AquaCo
       container_name: paylink-aquaco
-      ports:
-        - "9002:9002"
       networks:
         - paylink-net
 
   topupnet:
       build: ./mocks/toUpNet
       container_name: paylink-topupnet
-      ports:
-        - "9003:9003"
+      environment:
+        TOPUPNET_API_SECRET: ${TOPUPNET_API_SECRET:?must be set}
+        TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?must be set}
+        TOPUPNET_CALLBACK_URL: ${TOPUPNET_CALLBACK_URL:-http://app:8080/api/callbacks/topupnet}
       networks:
         - paylink-net
 
@@ -67,13 +60,16 @@ services:
     ports:
       - "8085:8080"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/paylink?useSSL=false&allowPublicKeyRetrieval=true
-      SPRING_DATASOURCE_USERNAME: paylink_user
-      SPRING_DATASOURCE_PASSWORD: paylink_pass
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:?must be set}?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:?must be set}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?must be set}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
-      SPRING_RABBITMQ_USERNAME: paylink_user
-      SPRING_RABBITMQ_PASSWORD: paylink_pass
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:?must be set}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?must be set}
+      TOPUPNET_API_SECRET: ${TOPUPNET_API_SECRET:?must be set}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?must be set}
+      JWT_SECRET: ${JWT_SECRET:?must be set}
     depends_on:
       mysql:
         condition: service_healthy

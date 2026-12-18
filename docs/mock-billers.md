@@ -6,7 +6,7 @@ This document summarizes the implemented mock-biller APIs. The services run on:
 |---|---:|---|
 | ElectroCo | 9001 | REST / JSON |
 | AquaCo | 9002 | SOAP-style XML over HTTP |
-| TopUpNet | 9003 | REST / JSON with async callback |
+| TopUpNet | 9003 (Docker network only) | REST / JSON with async callback |
 
 ## ElectroCo
 
@@ -37,16 +37,17 @@ Supported request operations are:
 
 `POST /api/v1/topups`
 
+Requests must include `X-API-Key`, configured with `TOPUPNET_API_SECRET`.
+
 ```json
 {
   "paymentRef": "PL-TOP-100",
   "phoneNumber": "01012345678",
-  "amount": 50.00,
-  "callbackUrl": "http://localhost:8080/api/callbacks/topup"
+  "amount": 50.00
 }
 ```
 
-The initial response is `202 Accepted` with status `PENDING`. Field names and types match `TopUpRequest` and `TopUpResponse`.
+The initial response is `202 Accepted` with status `PENDING`. A legacy `callbackUrl` property, if supplied, is ignored. The simulator always uses its configured `TOPUPNET_CALLBACK_URL` (default `http://app:8080/api/callbacks/topupnet`).
 
 ### Status
 
@@ -61,9 +62,9 @@ This admin/test endpoint re-POSTs the exact stored callback payload. It returns 
 ### TopUpNet callback contract
 
 - **Method:** `POST`
-- **Receiver path pattern:** `callbackUrl` supplied by the caller; for PayLink use `/api/callbacks/topup`. This path is permitted by PayLink's callback security configuration.
-- **Headers:** `Content-Type: application/json`
-- **Signature:** unsigned. TopUpNet does not add a callback signature.
+- **Receiver:** The simulator's configured `TOPUPNET_CALLBACK_URL`; callers cannot select the destination.
+- **Headers:** `Content-Type: application/json`, `X-Callback-Signature: <lowercase hex HMAC-SHA256>`
+- **Signature:** HMAC-SHA256 over the exact raw JSON request bytes, using the shared `TOPUPNET_CALLBACK_SECRET`. PayLink verifies it before parsing or processing the callback.
 - **Status values:** exactly `"success"` or `"failed"` (lowercase)
 
 Callback body:
@@ -81,6 +82,6 @@ Callback body:
 }
 ```
 
-The exact types are: string for `paymentRef`, `phoneNumber`, `operator`, `currency`, `status`, and optional `failureReason`; decimal number for `amount`; ISO-8601 timestamp for `completedAt`.
+The exact types are: string for `paymentRef`, `phoneNumber`, `operator`, `currency`, `status`, and optional `failureReason`; decimal number for `amount`; ISO-8601 timestamp for `completedAt`. PayLink matches the payment reference, TopUpNet biller, amount, wallet currency, and stored `phone_number`; it rejects completion timestamps before payment creation or more than five minutes in the future.
 
-The PayLink receiver must return `200 OK`. Duplicate callbacks are idempotent: PayLink ignores a repeated success or failure, posts no duplicate ledger/fee/commission entry, and logs the duplicate.
+The PayLink receiver returns `200 OK` after processing. Duplicate callbacks are idempotent: PayLink ignores a repeated success or failure, posts no duplicate ledger/fee/commission entry, and logs the duplicate.

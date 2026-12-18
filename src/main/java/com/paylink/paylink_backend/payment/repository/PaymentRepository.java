@@ -25,20 +25,20 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
         """, nativeQuery = true)
     BigDecimal sumDailyPayments(@Param("customerId") Integer customerId, @Param("startOfDay") LocalDateTime startOfDay);
     @Query("SELECT COUNT(p) FROM Payment p WHERE p.customer.userId = :customerId AND p.createdAt >= :createdAt")
-    long countByCustomerIdAndCreatedAtGreaterThanEqual(@Param("customerId") Integer customerId, @Param("createdAt") LocalDateTime createdAt);
+    long countByCustomerIdAndCreatedAtGreaterThanEqual(@Param("customerId") Integer customerId, @Param("createdAt") Instant createdAt);
     Optional<Payment> findByPaymentReferenceAndCustomerEmail(String paymentReference, String email);
     List<Payment> findByCustomerEmailOrderByCreatedAtDesc(String email);
-    List<Payment> findByStatusAndNextActionAtLessThanEqual(String status, Instant now);
+    List<Payment> findByStatusInAndNextActionAtLessThanEqual(List<String> statuses, Instant now);
     Optional<Payment> findByIdempotencyKeyAndCustomerEmail(String idempotencyKey, String email);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
-    Optional<Payment> findByPaymentReference(String paymentReference);
-    @Query("SELECT new com.paylink.paylink_backend.payment.repository.BillerQueryInfo(p.paymentReference, b.code) " +
-            "FROM Payment p JOIN p.service s JOIN s.biller b " +
-            "WHERE p.id = :id AND p.status = 'Unknown'")
-    Optional<BillerQueryInfo> findQueryInfo(@Param("id") Long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.paymentReference = :paymentReference")
     Optional<Payment> findByPaymentReferenceForUpdate(@Param("paymentReference") String paymentReference);
+    Optional<Payment> findByPaymentReference(String paymentReference);
+    @Query("SELECT new com.paylink.paylink_backend.payment.repository.BillerQueryInfo(p.paymentReference, b.code) " +
+            "FROM Payment p JOIN p.service s JOIN s.biller b " +
+            "WHERE p.id = :id AND p.status IN ('Unknown', 'SentToBiller')")
+    Optional<BillerQueryInfo> findQueryInfo(@Param("id") Long id);
 }

@@ -2,16 +2,16 @@ package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.common.entity.PaymentInputValue;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
-import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackResponse;
-import com.paylink.paylink_backend.payment.repository.CallbackEventRepository;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
@@ -23,8 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Set;
@@ -35,15 +33,16 @@ import java.util.Set;
 public class TopUpNetCallbackService {
 
     private static final String TOPUPNET_BILLER_CODE = "TOPUPNET";
-    private static final String COMMISSION_RATE_CONFIG_KEY = "commission.agent_rate";
-    private static final BigDecimal DEFAULT_AGENT_COMMISSION_RATE = new BigDecimal("0.40");
+    private static final String PHONE_NUMBER_FIELD_KEY = "phone_number";
+    private static final long MAX_FUTURE_SKEW_SECONDS = 300;
     private static final Set<String> TERMINAL_STATES = Set.of("Completed", "Refunded", "Rejected");
 
     private final PaymentRepository paymentRepository;
-    private final CallbackEventRepository callbackEventRepository;
+    private final PaymentInputValueRepository paymentInputValueRepository;
+    private final CallbackEventRecorder callbackEventRecorder;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final OutboxEventRepository outboxEventRepository;
-    private final SystemConfigRepository systemConfigRepository;
+    private final AgentCommissionCalculator agentCommissionCalculator;
     private final WalletService walletService;
     private final ObjectMapper objectMapper;
 
@@ -59,10 +58,24 @@ public class TopUpNetCallbackService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Payment not found with reference: " + paymentReference));
 
-        String billerCode = payment.getService().getBiller().getCode();
-        if (!TOPUPNET_BILLER_CODE.equalsIgnoreCase(billerCode)) {
-            throw new IllegalArgumentException(
-                    "Payment " + paymentReference + " does not belong to TopUpNet");
+        validateCallbackMatchesPayment(payment, paymentReference, request);
+
+        String currentStatus = payment.getStatus();
+        if (TERMINAL_STATES.contains(currentStatus)) {
+            log.info("Ignoring TopUpNet callback for paymentReference={} already in terminal state={}",
+                    paymentReference, currentStatus);
+            return new TopUpNetCallbackResponse(
+                    paymentReference,
+                    currentStatus,
+                    true,
+                    "Payment already in terminal state; callback ignored"
+            );
+        }
+
+        if (!"SentToBiller".equals(currentStatus) && !"Unknown".equals(currentStatus)) {
+            throw new IllegalStateException(
+                    "Payment " + paymentReference + " is in state " + currentStatus
+                            + " and cannot be settled by callback");
         }
 
         String eventKey;
@@ -75,12 +88,12 @@ public class TopUpNetCallbackService {
             keySource = "DERIVED";
         }
 
-        int inserted = callbackEventRepository.insertIfAbsent(
+        boolean inserted = callbackEventRecorder.recordIfAbsent(
                 payment.getService().getBiller().getId(),
                 eventKey,
                 keySource
         );
-        if (inserted == 0) {
+        if (!inserted) {
             log.info("Ignoring duplicate TopUpNet callback for paymentReference={}, eventKey={}, currentStatus={}",
                     paymentReference, eventKey, payment.getStatus());
             return new TopUpNetCallbackResponse(
@@ -88,17 +101,6 @@ public class TopUpNetCallbackService {
                     payment.getStatus(),
                     true,
                     "Duplicate callback ignored"
-            );
-        }
-
-        if (TERMINAL_STATES.contains(payment.getStatus())) {
-            log.info("Ignoring TopUpNet callback for paymentReference={} already in terminal state={}",
-                    paymentReference, payment.getStatus());
-            return new TopUpNetCallbackResponse(
-                    paymentReference,
-                    payment.getStatus(),
-                    true,
-                    "Payment already in terminal state; callback ignored"
             );
         }
 
@@ -114,6 +116,48 @@ public class TopUpNetCallbackService {
                 false,
                 "Callback processed"
         );
+    }
+
+    private void validateCallbackMatchesPayment(
+            Payment payment,
+            String paymentReference,
+            TopUpNetCallbackRequest request
+    ) {
+        if (!payment.getPaymentReference().equals(paymentReference)) {
+            throw new IllegalArgumentException("Callback payment reference does not match payment");
+        }
+
+        String billerCode = payment.getService().getBiller().getCode();
+        if (!TOPUPNET_BILLER_CODE.equalsIgnoreCase(billerCode)) {
+            throw new IllegalArgumentException(
+                    "Payment " + paymentReference + " does not belong to TopUpNet");
+        }
+
+        if (request.amount() == null || request.amount().compareTo(payment.getBillAmount()) != 0) {
+            throw new IllegalArgumentException("Callback amount does not match payment amount");
+        }
+
+        if (!payment.getWallet().getCurrency().equals(request.currency())) {
+            throw new IllegalArgumentException("Callback currency does not match payment currency");
+        }
+
+        String storedPhoneNumber = paymentInputValueRepository
+                .findByPayment_IdAndServiceInputField_FieldKey(payment.getId(), PHONE_NUMBER_FIELD_KEY)
+                .map(PaymentInputValue::getValue)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Stored TopUpNet phone number was not found for payment"));
+        if (request.phoneNumber() == null
+                || !storedPhoneNumber.trim().equals(request.phoneNumber().trim())) {
+            throw new IllegalArgumentException("Callback phone number does not match payment");
+        }
+
+        Instant completedAt = request.completedAt();
+        if (completedAt == null
+                || completedAt.isBefore(payment.getCreatedAt())
+                || completedAt.isAfter(Instant.now().plusSeconds(MAX_FUTURE_SKEW_SECONDS))) {
+            throw new IllegalArgumentException(
+                    "Callback completion time is outside the permitted range");
+        }
     }
 
     private void completePayment(Payment payment, TopUpNetCallbackRequest request) {
@@ -132,12 +176,7 @@ public class TopUpNetCallbackService {
         walletService.captureHold(payment.getPaymentReference());
 
         if (payment.getAgent() != null) {
-            BigDecimal commissionRate = resolveAgentCommissionRate();
-            BigDecimal commissionAmount = payment.getFeeAmount()
-                    .multiply(commissionRate)
-                    .setScale(4, RoundingMode.HALF_UP);
-            payment.setCommissionRate(commissionRate);
-            payment.setCommissionAmount(commissionAmount);
+            agentCommissionCalculator.applyCommission(payment);
             paymentRepository.save(payment);
         }
 
@@ -180,23 +219,6 @@ public class TopUpNetCallbackService {
                     "Invalid callback status '" + rawStatus + "'; expected SUCCESS or FAILED");
         }
         return normalized;
-    }
-
-    private BigDecimal resolveAgentCommissionRate() {
-        return systemConfigRepository.findById(COMMISSION_RATE_CONFIG_KEY)
-                .map(cfg -> {
-                    try {
-                        BigDecimal val = new BigDecimal(cfg.getConfigValue().trim());
-                        return (val.compareTo(BigDecimal.ZERO) > 0 && val.compareTo(BigDecimal.ONE) <= 0)
-                                ? val
-                                : DEFAULT_AGENT_COMMISSION_RATE;
-                    } catch (Exception ex) {
-                        log.warn("Invalid {} config '{}', using default {}",
-                                COMMISSION_RATE_CONFIG_KEY, cfg.getConfigValue(), DEFAULT_AGENT_COMMISSION_RATE);
-                        return DEFAULT_AGENT_COMMISSION_RATE;
-                    }
-                })
-                .orElse(DEFAULT_AGENT_COMMISSION_RATE);
     }
 
     private void recordStatusHistory(

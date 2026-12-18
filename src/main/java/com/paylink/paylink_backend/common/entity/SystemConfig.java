@@ -26,7 +26,7 @@ public class SystemConfig {
     @Column(name = "description", length = 500)
     private String description;
 
-    @Column(name = "updated_at", insertable = false, updatable = false)
+    @Column(name = "updated_at", insertable = false)
     private LocalDateTime updatedAt;
 
     @Column(name = "created_at", insertable = false, updatable = false)
@@ -81,5 +81,9 @@ public class SystemConfig {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

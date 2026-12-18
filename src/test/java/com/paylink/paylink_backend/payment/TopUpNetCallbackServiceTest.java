@@ -1,19 +1,24 @@
-package com.paylink.paylink_backend.payment.service;
+package com.paylink.paylink_backend.payment;
 
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.BillerService;
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.common.entity.PaymentInputValue;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
+import com.paylink.paylink_backend.common.entity.Wallet;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
-import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.common.repository.SystemConfigRepository;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackResponse;
-import com.paylink.paylink_backend.payment.repository.CallbackEventRepository;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
+import com.paylink.paylink_backend.payment.service.AgentCommissionCalculator;
+import com.paylink.paylink_backend.payment.service.CallbackEventRecorder;
+import com.paylink.paylink_backend.payment.service.TopUpNetCallbackService;
 import com.paylink.paylink_backend.wallet.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -46,7 +52,9 @@ class TopUpNetCallbackServiceTest {
     @Mock
     private PaymentRepository paymentRepository;
     @Mock
-    private CallbackEventRepository callbackEventRepository;
+    private PaymentInputValueRepository paymentInputValueRepository;
+    @Mock
+    private CallbackEventRecorder callbackEventRecorder;
     @Mock
     private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     @Mock
@@ -60,12 +68,15 @@ class TopUpNetCallbackServiceTest {
 
     @BeforeEach
     void setUp() {
+        AgentCommissionCalculator commissionCalculator =
+                new AgentCommissionCalculator(systemConfigRepository);
         service = new TopUpNetCallbackService(
                 paymentRepository,
-                callbackEventRepository,
+                paymentInputValueRepository,
+                callbackEventRecorder,
                 paymentStatusHistoryRepository,
                 outboxEventRepository,
-                systemConfigRepository,
+                commissionCalculator,
                 walletService,
                 new ObjectMapper()
         );
@@ -74,10 +85,11 @@ class TopUpNetCallbackServiceTest {
     @Test
     void handleCallback_whenSuccessWithAgent_completesCapturesHoldAndCalculatesCommission() {
         Payment payment = buildPayment("PAY-TOPUP-1", "SentToBiller", "TOPUPNET", true);
+        stubStoredPhone(payment.getId(), "01012345678");
         when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-1"))
                 .thenReturn(Optional.of(payment));
-        when(callbackEventRepository.insertIfAbsent(3, "PAY-TOPUP-1:SUCCESS", "DERIVED"))
-                .thenReturn(1);
+        when(callbackEventRecorder.recordIfAbsent(3, "PAY-TOPUP-1:SUCCESS", "DERIVED"))
+                .thenReturn(true);
         when(systemConfigRepository.findById("commission.agent_rate"))
                 .thenReturn(Optional.empty());
 
@@ -110,10 +122,11 @@ class TopUpNetCallbackServiceTest {
     void handleCallback_whenFailedFromUnknown_refundsAndReleasesHold() {
         Payment payment = buildPayment("PAY-TOPUP-2", "Unknown", "TOPUPNET", false);
         payment.setNextActionAt(Instant.now().plusSeconds(60));
+        stubStoredPhone(payment.getId(), "01012345678");
         when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-2"))
                 .thenReturn(Optional.of(payment));
-        when(callbackEventRepository.insertIfAbsent(3, "EVT-99", "BILLER_EVENT_ID"))
-                .thenReturn(1);
+        when(callbackEventRecorder.recordIfAbsent(3, "EVT-99", "BILLER_EVENT_ID"))
+                .thenReturn(true);
 
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
                 "PAY-TOPUP-2", "01012345678", "VODAFONE",
@@ -141,11 +154,12 @@ class TopUpNetCallbackServiceTest {
 
     @Test
     void handleCallback_whenDuplicateEventKey_ignoresGracefullyWithZeroSideEffects() {
-        Payment payment = buildPayment("PAY-TOPUP-3", "Completed", "TOPUPNET", false);
+        Payment payment = buildPayment("PAY-TOPUP-3", "SentToBiller", "TOPUPNET", false);
+        stubStoredPhone(payment.getId(), "01012345678");
         when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-3"))
                 .thenReturn(Optional.of(payment));
-        when(callbackEventRepository.insertIfAbsent(3, "PAY-TOPUP-3:SUCCESS", "DERIVED"))
-                .thenReturn(0);
+        when(callbackEventRecorder.recordIfAbsent(3, "PAY-TOPUP-3:SUCCESS", "DERIVED"))
+                .thenReturn(false);
 
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
                 "PAY-TOPUP-3", "01012345678", "VODAFONE",
@@ -156,7 +170,7 @@ class TopUpNetCallbackServiceTest {
         TopUpNetCallbackResponse response = service.handleCallback(request);
 
         assertTrue(response.duplicate());
-        assertEquals("Completed", response.status());
+        assertEquals("SentToBiller", response.status());
         verify(walletService, never()).captureHold(anyString());
         verify(walletService, never()).releaseHold(anyString());
         verify(paymentRepository, never()).save(any());
@@ -167,10 +181,9 @@ class TopUpNetCallbackServiceTest {
     @Test
     void handleCallback_whenAlreadyInTerminalState_ignoresLateCallbackWithZeroSideEffects() {
         Payment payment = buildPayment("PAY-TOPUP-4", "Completed", "TOPUPNET", false);
+        stubStoredPhone(payment.getId(), "01012345678");
         when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-4"))
                 .thenReturn(Optional.of(payment));
-        when(callbackEventRepository.insertIfAbsent(3, "PAY-TOPUP-4:FAILED", "DERIVED"))
-                .thenReturn(1);
 
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
                 "PAY-TOPUP-4", "01012345678", "VODAFONE",
@@ -182,6 +195,7 @@ class TopUpNetCallbackServiceTest {
 
         assertTrue(response.duplicate());
         assertEquals("Completed", response.status());
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
         verify(walletService, never()).captureHold(anyString());
         verify(walletService, never()).releaseHold(anyString());
         verify(paymentRepository, never()).save(any());
@@ -190,24 +204,116 @@ class TopUpNetCallbackServiceTest {
     }
 
     @Test
+    void handleCallback_whenPaymentInNonSettleableState_throwsIllegalStateWithoutRecordingEvent() {
+        Payment payment = buildPayment("PAY-TOPUP-HELD", "FundsHeld", "TOPUPNET", false);
+        stubStoredPhone(payment.getId(), "01012345678");
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-HELD"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-HELD", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, Instant.now(), null, null
+        );
+
+        assertThrows(IllegalStateException.class, () -> service.handleCallback(request));
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+        verify(walletService, never()).captureHold(anyString());
+    }
+
+    @Test
+    void handleCallback_whenCurrencyMismatch_throwsIllegalArgument() {
+        Payment payment = buildPayment("PAY-TOPUP-CUR", "SentToBiller", "TOPUPNET", false);
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-CUR"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-CUR", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "USD", "success",
+                null, Instant.now(), null, null
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(request));
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+    }
+
+    @Test
+    void handleCallback_whenAmountMismatch_throwsIllegalArgument() {
+        Payment payment = buildPayment("PAY-TOPUP-AMT", "SentToBiller", "TOPUPNET", false);
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-AMT"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-AMT", "01012345678", "VODAFONE",
+                new BigDecimal("99.00"), "EGP", "success",
+                null, Instant.now(), null, null
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(request));
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+    }
+
+    @Test
+    void handleCallback_whenPhoneMismatch_throwsIllegalArgument() {
+        Payment payment = buildPayment("PAY-TOPUP-PH", "SentToBiller", "TOPUPNET", false);
+        stubStoredPhone(payment.getId(), "01012345678");
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-PH"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-PH", "01099999999", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, Instant.now(), null, null
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(request));
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+    }
+
+    @Test
+    void handleCallback_whenCompletedAtOutOfRange_throwsIllegalArgument() {
+        Payment payment = buildPayment("PAY-TOPUP-TIME", "SentToBiller", "TOPUPNET", false);
+        stubStoredPhone(payment.getId(), "01012345678");
+        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-TIME"))
+                .thenReturn(Optional.of(payment));
+
+        TopUpNetCallbackRequest tooEarly = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-TIME", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, payment.getCreatedAt().minusSeconds(1), null, null
+        );
+        TopUpNetCallbackRequest tooLate = new TopUpNetCallbackRequest(
+                "PAY-TOPUP-TIME", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, Instant.now().plusSeconds(301), null, null
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(tooEarly));
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(tooLate));
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+    }
+
+    @Test
     void handleCallback_whenUnknownPaymentReference_throwsResourceNotFound() {
         when(paymentRepository.findByPaymentReferenceForUpdate("PAY-MISSING"))
                 .thenReturn(Optional.empty());
 
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
-                "PAY-MISSING", null, null, null, null, "success",
-                null, null, null, null
+                "PAY-MISSING", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, Instant.now(), null, null
         );
 
         assertThrows(ResourceNotFoundException.class, () -> service.handleCallback(request));
-        verify(callbackEventRepository, never()).insertIfAbsent(anyInt(), anyString(), anyString());
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
     }
 
     @Test
     void handleCallback_whenInvalidStatus_throwsIllegalArgument() {
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
-                "PAY-TOPUP-5", null, null, null, null, "pending",
-                null, null, null, null
+                "PAY-TOPUP-5", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "pending",
+                null, Instant.now(), null, null
         );
 
         assertThrows(IllegalArgumentException.class, () -> service.handleCallback(request));
@@ -221,17 +327,29 @@ class TopUpNetCallbackServiceTest {
                 .thenReturn(Optional.of(payment));
 
         TopUpNetCallbackRequest request = new TopUpNetCallbackRequest(
-                "PAY-ELEC-1", null, null, null, null, "success",
-                null, null, null, null
+                "PAY-ELEC-1", "01012345678", "VODAFONE",
+                new BigDecimal("100.00"), "EGP", "success",
+                null, Instant.now(), null, null
         );
 
         assertThrows(IllegalArgumentException.class, () -> service.handleCallback(request));
-        verify(callbackEventRepository, never()).insertIfAbsent(anyInt(), anyString(), anyString());
+        verify(callbackEventRecorder, never()).recordIfAbsent(anyInt(), anyString(), anyString());
+    }
+
+    private void stubStoredPhone(Long paymentId, String phone) {
+        PaymentInputValue inputValue = new PaymentInputValue();
+        inputValue.setValue(phone);
+        lenient().when(paymentInputValueRepository
+                        .findByPayment_IdAndServiceInputField_FieldKey(paymentId, "phone_number"))
+                .thenReturn(Optional.of(inputValue));
     }
 
     private Payment buildPayment(String ref, String status, String billerCode, boolean withAgent) {
         User customer = new User();
         customer.setUserId(10);
+
+        Wallet wallet = new Wallet();
+        wallet.setCurrency("EGP");
 
         Biller biller = new Biller();
         biller.setId(3);
@@ -244,6 +362,7 @@ class TopUpNetCallbackServiceTest {
         Payment payment = new Payment();
         payment.setId(100L);
         payment.setCustomer(customer);
+        payment.setWallet(wallet);
         if (withAgent) {
             User agent = new User();
             agent.setUserId(20);
@@ -255,6 +374,7 @@ class TopUpNetCallbackServiceTest {
         payment.setFeeAmount(new BigDecimal("1.5000"));
         payment.setStatus(status);
         payment.setRetryCount(0);
+        payment.setCreatedAt(Instant.now().minusSeconds(60));
         return payment;
     }
 }

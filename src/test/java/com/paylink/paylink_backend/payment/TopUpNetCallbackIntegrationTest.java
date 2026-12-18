@@ -7,8 +7,10 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
+import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
 import com.paylink.paylink_backend.wallet.TopUpRequest;
 import com.paylink.paylink_backend.wallet.WalletService;
 import com.paylink.paylink_backend.wallet.WalletSummaryResponse;
@@ -26,11 +28,21 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -38,8 +50,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "payment.retry.poll-ms=3600000")
+@SpringBootTest(properties = {
+        "payment.retry.poll-ms=3600000",
+        "biller.topupnet.callback-secret=test-callback-secret"
+})
 class TopUpNetCallbackIntegrationTest {
+
+    private static final String CALLBACK_SECRET = "test-callback-secret";
+    private static final String TEST_PHONE = "01012345678";
 
     @Autowired
     private WebApplicationContext webApplicationContext;
@@ -58,6 +76,9 @@ class TopUpNetCallbackIntegrationTest {
 
     @Autowired
     private PaymentRepository paymentRepository;
+
+    @Autowired
+    private UnknownPaymentRetryService unknownPaymentRetryService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -86,21 +107,13 @@ class TopUpNetCallbackIntegrationTest {
         CreatedPayment created = createTopUpNetPayment(userId, wallet.walletId(), amount, "SentToBiller");
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
-        String payload = """
-                {
-                  "paymentRef": "%s",
-                  "phoneNumber": "01012345678",
-                  "operator": "VODAFONE",
-                  "amount": 200.00,
-                  "currency": "EGP",
-                  "status": "success",
-                  "failureReason": null,
-                  "completedAt": "2026-12-18T00:00:00Z"
-                }
-                """.formatted(created.paymentReference());
+        byte[] payload = buildCallbackPayload(
+                created.paymentReference(), amount, "success", null, Instant.now().plusSeconds(1));
+        String signature = sign(payload);
 
         // First callback (no JWT — verifies SecurityConfig permits /api/callbacks/**)
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
@@ -110,6 +123,7 @@ class TopUpNetCallbackIntegrationTest {
 
         // Second identical callback (Hard Case 6)
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
@@ -159,20 +173,13 @@ class TopUpNetCallbackIntegrationTest {
         CreatedPayment created = createTopUpNetPayment(userId, wallet.walletId(), amount, "Unknown");
         walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
 
-        String payload = """
-                {
-                  "paymentRef": "%s",
-                  "phoneNumber": "01012345678",
-                  "operator": "VODAFONE",
-                  "amount": 200.00,
-                  "currency": "EGP",
-                  "status": "failed",
-                  "failureReason": "Simulated carrier failure",
-                  "completedAt": "2026-12-18T00:00:00Z"
-                }
-                """.formatted(created.paymentReference());
+        byte[] payload = buildCallbackPayload(
+                created.paymentReference(), amount, "failed",
+                "Simulated carrier failure", Instant.now().plusSeconds(1));
+        String signature = sign(payload);
 
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
@@ -181,6 +188,7 @@ class TopUpNetCallbackIntegrationTest {
 
         // Duplicate failed callback
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", signature)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
@@ -219,19 +227,17 @@ class TopUpNetCallbackIntegrationTest {
                 new TopUpRequest(new BigDecimal("500.00"), TopUpMethod.SIMULATED_CARD, null)
         );
 
+        BigDecimal amount = new BigDecimal("100.00");
         CreatedPayment created = createTopUpNetPayment(
-                userId, wallet.walletId(), new BigDecimal("100.00"), "Completed"
+                userId, wallet.walletId(), amount, "Completed"
         );
 
-        String lateFailurePayload = """
-                {
-                  "paymentRef": "%s",
-                  "status": "failed",
-                  "failureReason": "Late failure"
-                }
-                """.formatted(created.paymentReference());
+        byte[] lateFailurePayload = buildCallbackPayload(
+                created.paymentReference(), amount, "failed",
+                "Late failure", Instant.now().plusSeconds(1));
 
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", sign(lateFailurePayload))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(lateFailurePayload))
                 .andExpect(status().isOk())
@@ -247,15 +253,91 @@ class TopUpNetCallbackIntegrationTest {
     }
 
     @Test
+    void concurrentCallbackAndRetryPoll_settlePaymentExactlyOnce() throws Exception {
+        Integer userId = createTestCustomer();
+        WalletSummaryResponse wallet = walletService.topUp(
+                userId,
+                new TopUpRequest(new BigDecimal("500.00"), TopUpMethod.SIMULATED_CARD, null)
+        );
+
+        BigDecimal amount = new BigDecimal("150.00");
+        CreatedPayment created = createTopUpNetPayment(userId, wallet.walletId(), amount, "Unknown");
+        walletService.holdFunds(userId.longValue(), amount, created.paymentReference());
+
+        byte[] payload = buildCallbackPayload(
+                created.paymentReference(), amount, "success", null, Instant.now().plusSeconds(1));
+        String signature = sign(payload);
+        BillerAdapter.BillerPayResponse verifiedSuccessResponse = new BillerAdapter.BillerPayResponse(
+                "SUCCESS",
+                created.paymentReference(),
+                "verified success",
+                TEST_PHONE,
+                amount,
+                "EGP"
+        );
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> callbackFuture = executor.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/callbacks/topupnet")
+                                .header("X-Callback-Signature", signature)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus();
+            });
+
+            Future<Void> pollFuture = executor.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                unknownPaymentRetryService.applyResult(created.paymentId(), verifiedSuccessResponse);
+                return null;
+            });
+
+            ready.await(5, TimeUnit.SECONDS);
+            start.countDown();
+
+            assertEquals(200, callbackFuture.get(10, TimeUnit.SECONDS));
+            pollFuture.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        Payment settled = paymentRepository.findById(created.paymentId()).orElseThrow();
+        assertEquals("Completed", settled.getStatus());
+
+        WalletSummaryResponse finalWallet = walletService.getWalletSummary(userId);
+        assertEquals(0, BigDecimal.ZERO.compareTo(finalWallet.heldBalance()));
+        assertEquals(0, new BigDecimal("350.00").compareTo(finalWallet.availableBalance()));
+
+        Integer completedHistoryCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payment_status_history WHERE payment_id = ? AND to_status = 'Completed'",
+                Integer.class,
+                created.paymentId()
+        );
+        assertEquals(1, completedHistoryCount);
+
+        Integer completedOutboxCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE payment_id = ? AND event_type = 'PAYMENT_COMPLETED'",
+                Integer.class,
+                created.paymentId()
+        );
+        assertEquals(1, completedOutboxCount);
+    }
+
+    @Test
     void callback_whenUnknownPaymentRef_returns404() throws Exception {
-        String payload = """
-                {
-                  "paymentRef": "PAY-DOES-NOT-EXIST",
-                  "status": "success"
-                }
-                """;
+        byte[] payload = buildCallbackPayload(
+                "PAY-DOES-NOT-EXIST", new BigDecimal("100.00"), "success",
+                null, Instant.now().plusSeconds(1));
 
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", sign(payload))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isNotFound());
@@ -263,14 +345,12 @@ class TopUpNetCallbackIntegrationTest {
 
     @Test
     void callback_whenInvalidStatus_returns400() throws Exception {
-        String payload = """
-                {
-                  "paymentRef": "PAY-ANY",
-                  "status": "unknown_status"
-                }
-                """;
+        byte[] payload = buildCallbackPayload(
+                "PAY-ANY", new BigDecimal("100.00"), "unknown_status",
+                null, Instant.now().plusSeconds(1));
 
         mockMvc.perform(post("/api/callbacks/topupnet")
+                        .header("X-Callback-Signature", sign(payload))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isBadRequest());
@@ -298,6 +378,12 @@ class TopUpNetCallbackIntegrationTest {
                 "SELECT service_id FROM biller_service WHERE code = 'MOBILE_TOPUP' LIMIT 1",
                 Integer.class
         );
+        Integer phoneFieldId = jdbcTemplate.queryForObject(
+                "SELECT field_id FROM service_input_field WHERE service_id = ? "
+                        + "AND field_key = 'phone_number' AND is_active = 1 LIMIT 1",
+                Integer.class,
+                serviceId
+        );
         String ref = "PAY-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         String idemKey = "IDEM-" + UUID.randomUUID();
 
@@ -321,7 +407,48 @@ class TopUpNetCallbackIntegrationTest {
         }, keyHolder);
 
         long paymentId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        jdbcTemplate.update(
+                "INSERT INTO payment_input_value (payment_id, field_id, service_id, value) "
+                        + "VALUES (?, ?, ?, ?)",
+                paymentId,
+                Objects.requireNonNull(phoneFieldId),
+                serviceId,
+                TEST_PHONE
+        );
         return new CreatedPayment(paymentId, ref);
+    }
+
+    private static byte[] buildCallbackPayload(
+            String paymentReference,
+            BigDecimal amount,
+            String status,
+            String failureReason,
+            Instant completedAt
+    ) {
+        String reasonJson = failureReason == null ? "null" : "\"" + failureReason + "\"";
+        String json = """
+                {
+                  "paymentRef": "%s",
+                  "phoneNumber": "%s",
+                  "operator": "VODAFONE",
+                  "amount": %s,
+                  "currency": "EGP",
+                  "status": "%s",
+                  "failureReason": %s,
+                  "completedAt": "%s"
+                }
+                """.formatted(paymentReference, TEST_PHONE, amount.toPlainString(),
+                status, reasonJson, completedAt.toString());
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String sign(byte[] payload) throws Exception {
+        Mac hmac = Mac.getInstance("HmacSHA256");
+        hmac.init(new SecretKeySpec(
+                CALLBACK_SECRET.getBytes(StandardCharsets.UTF_8),
+                "HmacSHA256"
+        ));
+        return HexFormat.of().formatHex(hmac.doFinal(payload));
     }
 
     private record CreatedPayment(long paymentId, String paymentReference) {
