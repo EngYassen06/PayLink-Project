@@ -364,4 +364,38 @@ class ReconciliationServiceTest {
                 report.discrepancies().get(0).differenceType());
         assertTrue(report.discrepancies().get(0).detail().contains("marked Failed and refunded"));
     }
+
+    @Test
+    void runReconciliation_paidSettlementAndRefundedPaylink_matchWithoutStatusMismatch() {
+        Payment completedPayment = buildPayment(601L, "PAY-PAID-01", "Completed", "145.50");
+        Payment refundedPayment = buildPayment(602L, "PAY-REF-02", "Refunded", "90.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "aqua_paid_refunded.csv"))
+                .thenReturn(false);
+        when(paymentRepository.findByPaymentReference("PAY-PAID-01"))
+                .thenReturn(Optional.of(completedPayment));
+        when(paymentRepository.findByPaymentReference("PAY-REF-02"))
+                .thenReturn(Optional.of(refundedPayment));
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of(completedPayment));
+        when(paymentRepository.findUnknownReadyForReconciliationBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "aqua_paid_refunded.csv",
+                List.of(
+                        new SettlementRecordItemRequest("PAY-PAID-01", new BigDecimal("145.50"), "PAID"),
+                        new SettlementRecordItemRequest("PAY-REF-02", new BigDecimal("90.00"), "FAILED")
+                )
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, 99L);
+
+        assertEquals("MATCHED", report.status());
+        assertEquals(2, report.matchedCount());
+        assertEquals(0, report.differenceCount());
+    }
 }

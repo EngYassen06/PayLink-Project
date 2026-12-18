@@ -24,7 +24,7 @@ public class KycController {
     }
 
     @PatchMapping("/{id}/kyc")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPPORT')")
     public ResponseEntity<Map<String, String>> verifyUser(
             @PathVariable Integer id,
             Authentication authentication) {

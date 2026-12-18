@@ -295,7 +295,8 @@ public class ReconciliationService {
         String normalizedReported = reportedStatus.trim().toUpperCase();
         return "COMPLETED".equals(normalizedReported)
                 || "SUCCESS".equals(normalizedReported)
-                || "SETTLED".equals(normalizedReported);
+                || "SETTLED".equals(normalizedReported)
+                || "PAID".equals(normalizedReported);
     }
 
     private boolean isSettlementFailure(String reportedStatus) {
@@ -315,7 +316,9 @@ public class ReconciliationService {
         if (settlementReportsSuccess) {
             return false;
         }
-        if ("Failed".equalsIgnoreCase(paylinkStatus) || "Rejected".equalsIgnoreCase(paylinkStatus)) {
+        if ("Failed".equalsIgnoreCase(paylinkStatus)
+                || "Rejected".equalsIgnoreCase(paylinkStatus)
+                || "Refunded".equalsIgnoreCase(paylinkStatus)) {
             return settlementReportsFailure;
         }
         return false;

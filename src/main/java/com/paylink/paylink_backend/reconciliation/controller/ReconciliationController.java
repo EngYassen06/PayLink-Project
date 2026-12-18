@@ -32,7 +32,7 @@ public class ReconciliationController {
     private final UserRepository userRepository;
 
     @PostMapping("/run")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPPORT')")
     public ResponseEntity<ReconciliationReportResponse> runReconciliation(
             @Valid @RequestBody RunReconciliationRequest request,
             Authentication authentication
@@ -43,7 +43,7 @@ public class ReconciliationController {
     }
 
     @GetMapping("/reports")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPPORT')")
     public ResponseEntity<List<ReconciliationReportResponse>> getReports(
             @RequestParam(required = false) Integer billerId,
             @RequestParam(required = false)

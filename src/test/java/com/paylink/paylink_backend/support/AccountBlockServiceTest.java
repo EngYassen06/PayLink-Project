@@ -2,6 +2,8 @@ package com.paylink.paylink_backend.support;
 
 import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.AccountBlock;
+import com.paylink.paylink_backend.common.entity.Role;
+import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.AccountBlockRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
 
@@ -12,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -35,6 +38,13 @@ class AccountBlockServiceTest {
     @InjectMocks
     private AccountBlockService accountBlockService;
 
+    private User buildUser(Integer id, Role role) {
+        User user = new User();
+        user.setUserId(id);
+        user.setRole(role);
+        return user;
+    }
+
     // Test 1: Successfully block a user.
     @Test
     void blockUserSuccessfully() {
@@ -43,8 +53,8 @@ class AccountBlockServiceTest {
         Integer actorId = 20;
         String reason = "Suspicious activity";
 
-        when(userRepository.existsById(userId)).thenReturn(true);
-        when(userRepository.existsById(actorId)).thenReturn(true);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(buildUser(userId, Role.CUSTOMER)));
+        when(userRepository.findById(actorId)).thenReturn(Optional.of(buildUser(actorId, Role.SUPPORT)));
 
         when(accountBlockRepository.findFirstActiveBlockByUserId(
                 eq(userId), any(Instant.class)
@@ -74,7 +84,8 @@ class AccountBlockServiceTest {
     @Test
     void blockAlreadyBlockedUser() {
 
-        when(userRepository.existsById(anyInt())).thenReturn(true);
+        when(userRepository.findById(10)).thenReturn(Optional.of(buildUser(10, Role.CUSTOMER)));
+        when(userRepository.findById(20)).thenReturn(Optional.of(buildUser(20, Role.ADMIN)));
 
         when(accountBlockRepository.findFirstActiveBlockByUserId(
                 eq(10), any(Instant.class)
@@ -97,7 +108,8 @@ class AccountBlockServiceTest {
     @Test
     void rejectPastExpirationDate() {
 
-        when(userRepository.existsById(anyInt())).thenReturn(true);
+        when(userRepository.findById(10)).thenReturn(Optional.of(buildUser(10, Role.CUSTOMER)));
+        when(userRepository.findById(20)).thenReturn(Optional.of(buildUser(20, Role.ADMIN)));
 
         Instant pastDate = Instant.now().minusSeconds(3600);
 
@@ -115,7 +127,7 @@ class AccountBlockServiceTest {
     @Test
     void blockNonexistentUser() {
 
-        when(userRepository.existsById(10)).thenReturn(false);
+        when(userRepository.findById(10)).thenReturn(Optional.empty());
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -131,7 +143,8 @@ class AccountBlockServiceTest {
     @Test
     void rejectEmptyReason() {
 
-        when(userRepository.existsById(anyInt())).thenReturn(true);
+        when(userRepository.findById(10)).thenReturn(Optional.of(buildUser(10, Role.CUSTOMER)));
+        when(userRepository.findById(20)).thenReturn(Optional.of(buildUser(20, Role.ADMIN)));
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -141,7 +154,37 @@ class AccountBlockServiceTest {
         verify(accountBlockRepository, never()).save(any());
     }
 
-    // Test 6: Successfully unblock a user.
+    // Test 6: Reject blocking your own account.
+    @Test
+    void blockSelf_throwsIllegalArgument() {
+        when(userRepository.findById(20)).thenReturn(Optional.of(buildUser(20, Role.ADMIN)));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> accountBlockService.blockUser(20, 20, "Self block", null)
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+    }
+
+    // Test 7: Reject SUPPORT user blocking an ADMIN account.
+    @Test
+    void supportBlockingAdmin_throwsAccessDenied() {
+        when(userRepository.findById(10)).thenReturn(Optional.of(buildUser(10, Role.ADMIN)));
+        when(userRepository.findById(20)).thenReturn(Optional.of(buildUser(20, Role.SUPPORT)));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> accountBlockService.blockUser(10, 20, "Attempted admin block", null)
+        );
+
+        verify(accountBlockRepository, never()).save(any());
+        verify(auditService, never()).log(
+                any(), anyString(), anyString(), anyString(), anyString()
+        );
+    }
+
+    // Test 8: Successfully unblock a user.
     @Test
     void unblockUserSuccessfully() {
 
@@ -170,7 +213,7 @@ class AccountBlockServiceTest {
         );
     }
 
-    // Test 7: Reject unblocking a user who is not blocked.
+    // Test 9: Reject unblocking a user who is not blocked.
     @Test
     void rejectUnblockingUserWhoIsNotBlocked() {
 
@@ -188,7 +231,7 @@ class AccountBlockServiceTest {
         verify(accountBlockRepository, never()).save(any());
     }
 
-    // Test 8: Reject unblocking a nonexistent user.
+    // Test 10: Reject unblocking a nonexistent user.
     @Test
     void unblockNonexistentUser() {
 
