@@ -12,6 +12,14 @@ public interface BillerAdapter {
 
     BillerPayResponse queryStatus(String paymentRef);
 
+    /**
+     * Fails fast when this adapter cannot dispatch payments because its configuration is
+     * incomplete. Called before any funds are held, so a misconfigured biller rejects the
+     * request instead of leaving a held payment that can never be dispatched.
+     */
+    default void validateConfiguration() {
+    }
+
     record BillerInquiryRequest(
             String billerCode,
             String customerReference,

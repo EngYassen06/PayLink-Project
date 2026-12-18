@@ -25,4 +25,9 @@ public class BillerGatewayImpl implements BillerGateway {
     public BillerAdapter.BillerPayResponse queryStatus(String billerCode, String paymentReference) {
         return factory.getAdapter(billerCode).queryStatus(paymentReference);
     }
+
+    @Override
+    public void validateConfiguration(String billerCode) {
+        factory.getAdapter(billerCode).validateConfiguration();
+    }
 }

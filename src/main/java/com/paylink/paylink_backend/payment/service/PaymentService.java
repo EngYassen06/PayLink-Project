@@ -53,6 +53,13 @@ public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
+    /**
+     * How long a payment may stay in SentToBiller before the retry worker reconciles it with the
+     * provider. Longer than any adapter read timeout, so a slow dispatch is not raced, and short
+     * enough that a crash between the hold commit and the provider call is picked up quickly.
+     */
+    private static final long DISPATCH_RECOVERY_DELAY_SECONDS = 60;
+
     private final PaymentRepository paymentRepository;
     private final PaymentInputValueRepository paymentInputValueRepository;
     private final OutboxEventRepository outboxEventRepository;
@@ -174,6 +181,7 @@ public class PaymentService {
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
         String customerReference = getRequiredCustomerReference(service, request.inputValues());
+        billerGateway.validateConfiguration(service.getBiller().getCode());
 
         User agent = null;
         if (request.agentId() != null) {
@@ -264,6 +272,7 @@ public class PaymentService {
 
         PaymentStateFactory.from(payment.getStatus()).sendToBiller(payment);
         payment.setUpdatedAt(Instant.now());
+        payment.setNextActionAt(Instant.now().plusSeconds(DISPATCH_RECOVERY_DELAY_SECONDS));
         paymentRepository.save(payment);
         recordStatusHistory(payment, "FundsHeld", "SentToBiller", "SENT_TO_BILLER", null);
 
@@ -290,6 +299,16 @@ public class PaymentService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Payment not found for reference: " + paymentReference));
 
+        String currentStatus = payment.getStatus();
+        if (!"SentToBiller".equals(currentStatus) && !"Unknown".equals(currentStatus)) {
+            // A callback or a reconciliation pass already settled this payment while the dispatch
+            // was still in flight. The settled payment is the answer; transitioning again here
+            // would fail after the money had already moved.
+            log.info("Skipping finalisation for paymentRef={} because it is already {}",
+                    paymentReference, currentStatus);
+            return PaymentResponse.from(payment);
+        }
+
         if (response != null
                 && ("SUCCESS".equals(response.status()) || "FAILED".equals(response.status()))
                 && !matchesStoredPayment(payment, response)) {
@@ -305,9 +324,10 @@ public class PaymentService {
         if (response != null && "SUCCESS".equals(response.status())) {
             PaymentStateFactory.from(payment.getStatus()).complete(payment);
             payment.setBillerReference(response.billerReference());
+            payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "SentToBiller", "Completed", "BILLER_CONFIRMED", null);
+            recordStatusHistory(payment, currentStatus, "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
 
@@ -328,9 +348,10 @@ public class PaymentService {
         } else if (response != null && "FAILED".equals(response.status())) {
             PaymentStateFactory.from(payment.getStatus()).fail(payment);
             payment.setFailureCode("BILLER_REFUSED");
+            payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "SentToBiller", "Failed", "BILLER_REFUSED", null);
+            recordStatusHistory(payment, currentStatus, "Failed", "BILLER_REFUSED", null);
 
             walletService.releaseHold(payment.getPaymentReference());
 
@@ -342,10 +363,14 @@ public class PaymentService {
 
         } else {
             PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);
+            payment.setFailureCode("BILLER_UNCONFIRMED");
+            payment.setFailureMessage(response == null
+                    ? "No biller response"
+                    : "Biller response was not verifiable: " + response.message());
             payment.setUpdatedAt(Instant.now());
             payment.setNextActionAt(Instant.now().plusSeconds(60));
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "SentToBiller", "Unknown", "BILLER_TIMEOUT", null);
+            recordStatusHistory(payment, currentStatus, "Unknown", "BILLER_TIMEOUT", null);
         }
 
         return PaymentResponse.from(payment);

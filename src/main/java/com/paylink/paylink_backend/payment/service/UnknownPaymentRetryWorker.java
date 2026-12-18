@@ -22,14 +22,15 @@ public class UnknownPaymentRetryWorker {
     @Scheduled(fixedDelayString = "${payment.retry.poll-ms:30000}")
     public void retryUnknownPayments() {
         List<Payment> duePayments = paymentRepository
-                .findByStatusAndNextActionAtLessThanEqual("Unknown", Instant.now());
+                .findByStatusInAndNextActionAtLessThanEqual(
+                        List.of("Unknown", "SentToBiller"), Instant.now());
 
         for (Payment payment : duePayments) {
             try {
                 BillerAdapter.BillerPayResponse response = unknownPaymentRetryService.queryBiller(payment.getId());
                 unknownPaymentRetryService.applyResult(payment.getId(), response);
             } catch (Exception e) {
-                log.error("Failed to retry Unknown payment {}", payment.getId(), e);
+                log.error("Failed to reconcile payment {} in status {}", payment.getId(), payment.getStatus(), e);
                 try {
                     unknownPaymentRetryService.recordFailedAttempt(payment.getId());
                 } catch (Exception recordEx) {

@@ -132,10 +132,24 @@ public class AquaCoAdapter implements BillerAdapter {
             if (ex.getStatusCode().value() == 400) {
                 try {
                     Document document = parse(ex.getResponseBodyAsString());
+                    Element operation = soapBodyOperation(document, "PayWaterBillResponse");
+                    if (operation == null) {
+                        // A transport-level rejection with no operation of its own carries no
+                        // evidence about the outcome. Our own reference proves nothing here, so
+                        // the payment stays Unknown rather than being failed on a guess.
+                        return response("UNKNOWN", request.paymentReference(),
+                                faultString(document));
+                    }
+                    String operationStatus = text(operation, "status");
+                    if (!"FAILED".equalsIgnoreCase(operationStatus)
+                            && !"REJECTED".equalsIgnoreCase(operationStatus)) {
+                        return response("UNKNOWN", text(operation, "paymentRef"),
+                                "AquaCo answered the payment request with status "
+                                        + operationStatus);
+                    }
                     return BillerAdapter.verifyTerminalResponse(
-                            terminalResponse("FAILED", request.paymentReference(),
-                                    faultString(document), soapBodyOperation(
-                                            document, "PayWaterBillResponse"),
+                            terminalResponse("FAILED", text(operation, "paymentRef"),
+                                    text(operation, "message"), operation,
                                     request.customerReference()),
                             request.paymentReference(),
                             request.amount(),

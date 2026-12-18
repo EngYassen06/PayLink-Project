@@ -39,7 +39,8 @@ class UnknownPaymentRetryWorkerTest {
 
         BillerAdapter.BillerPayResponse secondResponse = mock(BillerAdapter.BillerPayResponse.class);
 
-        when(paymentRepository.findByStatusAndNextActionAtLessThanEqual(eq("Unknown"), any(Instant.class)))
+        when(paymentRepository.findByStatusInAndNextActionAtLessThanEqual(
+                eq(List.of("Unknown", "SentToBiller")), any(Instant.class)))
                 .thenReturn(List.of(first, second));
         when(retryService.queryBiller(1L)).thenThrow(new RuntimeException("Primary failure"));
         doThrow(new RuntimeException("DB unavailable")).when(retryService).recordFailedAttempt(1L);

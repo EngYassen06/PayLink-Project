@@ -414,6 +414,82 @@ class BillerIntegrationTests {
         server.stop(0);
     }
 
+    @Test
+    void aquaCoRejectionEchoingAForeignReferenceStaysUnknown() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ws/water", exchange -> sendXml(exchange, 400, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><PayWaterBillResponse>
+                    <paymentRef>PL-SOMEONE-ELSE</paymentRef><billId>AQ-1</billId>
+                    <amount>20.00</amount><currency>EGP</currency><status>REJECTED</status>
+                    <message>insufficient balance</message>
+                  </PayWaterBillResponse></soap:Body>
+                </soap:Envelope>
+                """));
+        server.start();
+
+        AquaCoAdapter adapter = new AquaCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                RestClient.create()
+        );
+        BillerAdapter.BillerPayResponse response = adapter.pay(new BillerAdapter.BillerPayRequest(
+                16L, "PL-OURS", "AQUACO", "AQ-1", new BigDecimal("20.00"), "EGP"
+        ));
+
+        assertEquals("UNKNOWN", response.status());
+        server.stop(0);
+    }
+
+    @Test
+    void aquaCoRejectionEchoingOurOwnPaymentFailsIt() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ws/water", exchange -> sendXml(exchange, 400, """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body><PayWaterBillResponse>
+                    <paymentRef>PL-OURS</paymentRef><billId>AQ-1</billId>
+                    <amount>20.00</amount><currency>EGP</currency><status>REJECTED</status>
+                    <message>insufficient balance</message>
+                  </PayWaterBillResponse></soap:Body>
+                </soap:Envelope>
+                """));
+        server.start();
+
+        AquaCoAdapter adapter = new AquaCoAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                RestClient.create()
+        );
+        BillerAdapter.BillerPayResponse response = adapter.pay(new BillerAdapter.BillerPayRequest(
+                17L, "PL-OURS", "AQUACO", "AQ-1", new BigDecimal("20.00"), "EGP"
+        ));
+
+        assertEquals("FAILED", response.status());
+        assertEquals("PL-OURS", response.billerReference());
+        server.stop(0);
+    }
+
+    @Test
+    void topUpNetSuccessWithoutCallbackFlagIsVerifiedAndTerminal() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/topups", exchange -> sendJson(exchange, 200, """
+                {"paymentRef":"PL-NO-FLAG","phoneNumber":"01012345678","operator":"VODAFONE",
+                 "amount":50.00,"currency":"EGP","status":"SUCCESS","message":"accepted"}
+                """));
+        server.start();
+
+        TopUpNetAdapter adapter = new TopUpNetAdapter(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                "test-secret",
+                RestClient.create()
+        );
+        BillerAdapter.BillerPayResponse response = adapter.pay(new BillerAdapter.BillerPayRequest(
+                18L, "PL-NO-FLAG", "TOPUPNET", "01012345678", new BigDecimal("50.00"), "EGP"
+        ));
+
+        assertEquals("SUCCESS", response.status());
+        assertEquals("PL-NO-FLAG", response.billerReference());
+        server.stop(0);
+    }
+
     private static void sendJson(
             com.sun.net.httpserver.HttpExchange exchange,
             int status,

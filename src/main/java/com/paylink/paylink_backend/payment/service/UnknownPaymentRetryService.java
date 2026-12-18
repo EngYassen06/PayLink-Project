@@ -70,7 +70,8 @@ public class UnknownPaymentRetryService {
         Payment payment = paymentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
 
-        if (!"Unknown".equals(payment.getStatus())) {
+        String fromStatus = payment.getStatus();
+        if (!"Unknown".equals(fromStatus) && !"SentToBiller".equals(fromStatus)) {
             return;
         }
 
@@ -87,7 +88,7 @@ public class UnknownPaymentRetryService {
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "Unknown", "Completed", "BILLER_CONFIRMED", null);
+            recordStatusHistory(payment, fromStatus, "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
             if (payment.getAgent() != null) {
@@ -108,7 +109,7 @@ public class UnknownPaymentRetryService {
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "Unknown", "Failed", "BILLER_REFUSED", null);
+            recordStatusHistory(payment, fromStatus, "Failed", "BILLER_REFUSED", null);
 
             walletService.releaseHold(payment.getPaymentReference());
 
@@ -153,13 +154,24 @@ public class UnknownPaymentRetryService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailedAttempt(Long id) {
         Payment payment = paymentRepository.findByIdForUpdate(id).orElse(null);
-        if (payment == null || !"Unknown".equals(payment.getStatus())) {
+        if (payment == null
+                || (!"Unknown".equals(payment.getStatus())
+                && !"SentToBiller".equals(payment.getStatus()))) {
             return;
         }
         handleStillUnknown(payment);
     }
 
     private void handleStillUnknown(Payment payment) {
+        if ("SentToBiller".equals(payment.getStatus())) {
+            // Dispatch never produced verifiable evidence: the provider knows nothing about this
+            // reference, or the dispatch crashed before or during the call. Record the honest
+            // status so the normal retry ladder and reconciliation see it as Unknown.
+            PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);
+            recordStatusHistory(payment, "SentToBiller", "Unknown",
+                    "DISPATCH_RECOVERY_UNVERIFIED", null);
+        }
+
         int maxAttempts = getIntConfig("retry.unknown.max_attempts", DEFAULT_MAX_ATTEMPTS);
         List<Integer> offsets = getOffsetsConfig("retry.unknown.offsets_minutes", DEFAULT_OFFSETS_MINUTES);
 

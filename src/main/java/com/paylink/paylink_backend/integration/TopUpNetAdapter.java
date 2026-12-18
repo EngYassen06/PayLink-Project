@@ -51,10 +51,15 @@ public class TopUpNetAdapter implements BillerAdapter {
     }
 
     @Override
-    public BillerPayResponse pay(BillerPayRequest request) {
+    public void validateConfiguration() {
         if (apiSecret == null || apiSecret.isBlank()) {
             throw new IllegalStateException("TopUpNet API secret is not configured");
         }
+    }
+
+    @Override
+    public BillerPayResponse pay(BillerPayRequest request) {
+        validateConfiguration();
         TopUpRequest payload = new TopUpRequest(
                 request.paymentReference(),
                 request.customerReference(),
@@ -179,7 +184,7 @@ public class TopUpNetAdapter implements BillerAdapter {
             BigDecimal amount,
             String currency,
             String status,
-            boolean callbackDelivered,
+            Boolean callbackDelivered,
             String message
     ) {}
 }
