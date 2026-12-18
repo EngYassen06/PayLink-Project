@@ -129,7 +129,8 @@ public class PaymentService {
                 billAmount,
                 request.promotionId(),
                 canonicalInputValues,
-                request.agentId()
+                request.agentId(),
+                request.customerId()
         );
         PreparedPayment prepared;
         try {
@@ -183,8 +184,35 @@ public class PaymentService {
             );
         }
 
-        User customer = userRepository.findByEmail(email)
+        User caller = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        User customer;
+        User agent = null;
+        if (caller.getRole() == Role.CUSTOMER) {
+            if (request.agentId() != null) {
+                throw new IllegalArgumentException("Customers cannot specify an agentId");
+            }
+            customer = caller;
+        } else if (caller.getRole() == Role.AGENT) {
+            if (request.agentId() != null && !request.agentId().equals(caller.getUserId())) {
+                throw new IllegalArgumentException("Agent cannot specify a different agentId");
+            }
+            agent = caller;
+            customer = request.customerId() != null
+                    ? userRepository.findById(request.customerId())
+                            .orElseThrow(() -> new ResourceNotFoundException("Customer not found"))
+                    : caller;
+        } else {
+            customer = caller;
+            if (request.agentId() != null) {
+                agent = userRepository.findById(request.agentId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Agent not found"));
+                if (agent.getRole() != Role.AGENT) {
+                    throw new IllegalArgumentException("User is not an agent");
+                }
+            }
+        }
 
         Wallet wallet = walletRepository.findByUserId(customer.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("Wallet not found"));
@@ -208,15 +236,6 @@ public class PaymentService {
         }
         String customerReference = getRequiredCustomerReference(service, request.inputValues());
         billerGateway.validateConfiguration(service.getBiller().getCode());
-
-        User agent = null;
-        if (request.agentId() != null) {
-            agent = userRepository.findById(request.agentId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Agent not found"));
-            if (agent.getRole() != Role.AGENT) {
-                throw new IllegalArgumentException("User is not an agent");
-            }
-        }
 
         Instant now = Instant.now();
         BigDecimal billAmount = request.billAmount();

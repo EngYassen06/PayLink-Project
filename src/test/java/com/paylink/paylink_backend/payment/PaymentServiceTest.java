@@ -139,8 +139,8 @@ class PaymentServiceTest {
         lenient().when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
                 .thenReturn(Optional.empty());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(customer));
-        when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
-        when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
+        lenient().when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
+        lenient().when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
     }
 
     private void stubCommonHappySetup() {
@@ -602,8 +602,8 @@ class PaymentServiceTest {
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(existing));
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(customer));
-        when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
-        when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
+        lenient().when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
+        lenient().when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
         when(promotionRepository.findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
                 eq(5), any(Instant.class), any(Instant.class)))
                 .thenReturn(Optional.empty());
@@ -621,6 +621,87 @@ class PaymentServiceTest {
         assertEquals("Completed", result.response().status());
         verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
         verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
+    void createPayment_customerSpoofingAgentId_throwsIllegalArgument() {
+        customer.setRole(Role.CUSTOMER);
+        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
+                .thenReturn(Optional.empty());
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(customer));
+
+        PaymentRequest spoofedRequest = new PaymentRequest(
+                10, new BigDecimal("350.00"), null, Map.of(100, "MTR-123"), 99
+        );
+
+        assertThrows(IllegalArgumentException.class,
+                () -> paymentService.createPayment(IDEMPOTENCY_KEY, spoofedRequest, EMAIL));
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
+    }
+
+    @Test
+    void createPayment_authenticatedAgentOnBehalfOfCustomer_linksAgentAndCalculatesCommission() {
+        User agent = new User();
+        agent.setUserId(77);
+        agent.setEmail("agent@paylink.com");
+        agent.setRole(Role.AGENT);
+
+        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, "agent@paylink.com"))
+                .thenReturn(Optional.empty());
+        when(userRepository.findByEmail("agent@paylink.com")).thenReturn(Optional.of(agent));
+        when(userRepository.findById(1)).thenReturn(Optional.of(customer));
+        lenient().when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
+        lenient().when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
+        when(promotionRepository.findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
+                eq(5), any(Instant.class), any(Instant.class)))
+                .thenReturn(Optional.empty());
+        when(feeService.calculateFee(any(FeeRule.class), eq(new BigDecimal("350.00"))))
+                .thenReturn(new FeeBreakdown(
+                        new BigDecimal("350.00"), new BigDecimal("2.50"), new BigDecimal("352.50")));
+        when(serviceInputFieldRepository.findById(100))
+                .thenReturn(Optional.of(billerService.getInputFields().get(0)));
+        when(paymentInputValueRepository.save(any(PaymentInputValue.class))).thenAnswer(invocation -> {
+            PaymentInputValue inputValue = invocation.getArgument(0);
+            savedInputValues.put(inputValue.getServiceInputField().getFieldKey(), inputValue.getValue());
+            return inputValue;
+        });
+        when(paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                anyLong(), anyString())).thenAnswer(invocation -> {
+            String value = savedInputValues.get(invocation.getArgument(1));
+            if (value == null) {
+                return Optional.empty();
+            }
+            PaymentInputValue inputValue = new PaymentInputValue();
+            inputValue.setValue(value);
+            return Optional.of(inputValue);
+        });
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
+            Payment p = invocation.getArgument(0);
+            if (p.getId() == null) {
+                p.setId(100L);
+            }
+            savedPayments.put(p.getPaymentReference(), p);
+            return p;
+        });
+        when(paymentRepository.findByPaymentReferenceForUpdate(anyString())).thenAnswer(invocation ->
+                Optional.ofNullable(savedPayments.get(invocation.getArgument(0))));
+        when(billerGateway.pay(any(BillerPayRequest.class))).thenAnswer(invocation ->
+                verifiedResponse(invocation.getArgument(0), "SUCCESS"));
+
+        PaymentRequest agentRequest = new PaymentRequest(
+                10, new BigDecimal("350.00"), null, Map.of(100, "MTR-123"), null, 1
+        );
+
+        PaymentResponse result = paymentService.createPayment(
+                IDEMPOTENCY_KEY, agentRequest, "agent@paylink.com");
+
+        assertEquals("Completed", result.status());
+        Payment saved = savedPayments.get(result.paymentReference());
+        assertNotNull(saved.getAgent());
+        assertEquals(77, saved.getAgent().getUserId());
+        assertEquals(1, saved.getCustomer().getUserId());
+        assertEquals(0, new BigDecimal("1.0000").compareTo(saved.getCommissionAmount()));
     }
 
     @Test
