@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +21,7 @@ public class PaymentController {
     private final PaymentService paymentService;
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'AGENT')")
     public ResponseEntity<PaymentResponse> createPayment(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @Valid @RequestBody PaymentRequest request,
@@ -35,6 +37,7 @@ public class PaymentController {
     }
 
     @GetMapping("/{paymentReference}")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'AGENT')")
     public ResponseEntity<PaymentResponse> getPayment(
             @PathVariable String paymentReference,
             Authentication authentication
@@ -44,6 +47,7 @@ public class PaymentController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'AGENT')")
     public ResponseEntity<List<PaymentResponse>> getPaymentHistory(Authentication authentication) {
         return ResponseEntity.ok(paymentService.getPaymentsByCustomerEmail(authentication.getName()));
     }

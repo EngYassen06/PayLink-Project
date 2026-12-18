@@ -20,14 +20,26 @@ public record PaymentRequest(
 
         Map<Integer, String> inputValues,
 
-        Integer agentId
+        Integer agentId,
+
+        Integer customerId
 ) {
-        public PaymentRequest(
-                Integer serviceId,
-                BigDecimal billAmount,
-                Integer promotionId,
-                Map<Integer, String> inputValues
-        ) {
-                this(serviceId, billAmount, promotionId, inputValues, null);
-        }
+    public PaymentRequest(
+            Integer serviceId,
+            BigDecimal billAmount,
+            Integer promotionId,
+            Map<Integer, String> inputValues
+    ) {
+        this(serviceId, billAmount, promotionId, inputValues, null, null);
+    }
+
+    public PaymentRequest(
+            Integer serviceId,
+            BigDecimal billAmount,
+            Integer promotionId,
+            Map<Integer, String> inputValues,
+            Integer agentId
+    ) {
+        this(serviceId, billAmount, promotionId, inputValues, agentId, null);
+    }
 }

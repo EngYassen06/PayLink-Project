@@ -126,6 +126,22 @@ public class WalletServiceImpl implements WalletService {
 
         ledgerEntryRepository.save(entry);
 
+        if (payment.feeAmount() != null && payment.feeAmount().compareTo(BigDecimal.ZERO) > 0) {
+            walletRepository.findFirstByWalletType("PLATFORM").ifPresent(platformWallet -> {
+                String feePostingKey = "FEE_INCOME:PAYMENT:" + payment.paymentId();
+                if (!ledgerEntryRepository.existsByPostingKey(feePostingKey)) {
+                    LedgerEntry feeEntry = new LedgerEntry();
+                    feeEntry.setWalletId(platformWallet.getWalletId());
+                    feeEntry.setPaymentId(payment.paymentId());
+                    feeEntry.setEntryType(LedgerEntryType.FEE_INCOME);
+                    feeEntry.setAvailableDelta(payment.feeAmount());
+                    feeEntry.setHeldDelta(BigDecimal.ZERO);
+                    feeEntry.setPostingKey(feePostingKey);
+                    ledgerEntryRepository.save(feeEntry);
+                }
+            });
+        }
+
         auditService.log(
                 null,
                 "WALLET_CAPTURE",

@@ -18,12 +18,13 @@ public class JdbcPaymentReferenceResolver implements PaymentReferenceResolver {
     @Override
     public PaymentRefInfo resolveByReference(String paymentRef) {
         List<PaymentRefInfo> results = jdbcTemplate.query(
-                "SELECT payment_id, customer_id, wallet_id FROM payment "
+                "SELECT payment_id, customer_id, wallet_id, fee_amount FROM payment "
                         + "WHERE payment_reference = ?",
                 (rs, rowNum) -> new PaymentRefInfo(
                         rs.getLong("payment_id"),
                         rs.getInt("customer_id"),
-                        rs.getInt("wallet_id")
+                        rs.getInt("wallet_id"),
+                        rs.getBigDecimal("fee_amount")
                 ),
                 paymentRef
         );
