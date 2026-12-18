@@ -29,6 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -130,9 +131,19 @@ public class PaymentService {
                 canonicalInputValues,
                 request.agentId()
         );
-        PreparedPayment prepared = inTransaction(
-                () -> preparePayment(idempotencyKey, canonicalRequest, email)
-        );
+        PreparedPayment prepared;
+        try {
+            prepared = inTransaction(
+                    () -> preparePayment(idempotencyKey, canonicalRequest, email)
+            );
+        } catch (DataIntegrityViolationException ex) {
+            Optional<Payment> existing =
+                    paymentRepository.findByIdempotencyKeyAndCustomerEmail(idempotencyKey, email);
+            if (existing.isPresent()) {
+                return new PaymentCreationResult(PaymentResponse.from(existing.get()), false);
+            }
+            throw ex;
+        }
         if (prepared.rejection() != null) {
             throw prepared.rejection();
         }

@@ -16,6 +16,7 @@ import com.paylink.paylink_backend.integration.ElectroCoAdapter;
 import com.paylink.paylink_backend.integration.TopUpNetAdapter;
 import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayRequest;
 import com.paylink.paylink_backend.integration.BillerAdapter.BillerPayResponse;
+import com.paylink.paylink_backend.payment.dtos.PaymentCreationResult;
 import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
@@ -29,6 +30,7 @@ import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.wallet.WalletService;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -584,6 +586,41 @@ class PaymentServiceTest {
 
         verify(paymentStatusHistoryRepository)
                 .findByPaymentIdOrderByChangedAt(203L);
+    }
+
+    @Test
+    void createPaymentWithStatus_concurrentDuplicateIdempotencyKey_returnsExistingWithCreatedFalse() {
+        Payment existing = new Payment();
+        existing.setId(99L);
+        existing.setPaymentReference("PAY-EXISTING-99");
+        existing.setBillAmount(new BigDecimal("350.00"));
+        existing.setFeeAmount(new BigDecimal("2.50"));
+        existing.setStatus("Completed");
+        existing.setService(billerService);
+
+        when(paymentRepository.findByIdempotencyKeyAndCustomerEmail(IDEMPOTENCY_KEY, EMAIL))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(customer));
+        when(walletRepository.findByUserId(1)).thenReturn(Optional.of(wallet));
+        when(billerServiceRepository.findById(10)).thenReturn(Optional.of(billerService));
+        when(promotionRepository.findFirstByBiller_IdAndIsEnabledTrueAndStartsAtLessThanEqualAndEndsAtGreaterThanEqual(
+                eq(5), any(Instant.class), any(Instant.class)))
+                .thenReturn(Optional.empty());
+        when(feeService.calculateFee(any(FeeRule.class), eq(new BigDecimal("350.00"))))
+                .thenReturn(new FeeBreakdown(
+                        new BigDecimal("350.00"), new BigDecimal("2.50"), new BigDecimal("352.50")));
+        when(paymentRepository.save(any(Payment.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate entry for idempotency_key"));
+
+        PaymentCreationResult result =
+                paymentService.createPaymentWithStatus(IDEMPOTENCY_KEY, request, EMAIL);
+
+        assertFalse(result.created());
+        assertEquals("PAY-EXISTING-99", result.response().paymentReference());
+        assertEquals("Completed", result.response().status());
+        verify(walletService, never()).holdFunds(anyLong(), any(), anyString());
+        verify(billerGateway, never()).pay(any());
     }
 
     @Test
