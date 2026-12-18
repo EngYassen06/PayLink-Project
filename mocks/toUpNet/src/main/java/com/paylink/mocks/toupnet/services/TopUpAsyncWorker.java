@@ -6,9 +6,9 @@ import com.paylink.mocks.toupnet.dtos.TopUpCallbackPayload;
 import com.paylink.mocks.toupnet.models.TopUpTransaction;
 import com.paylink.mocks.toupnet.models.enums.TopUpStatus;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -30,15 +30,19 @@ public class TopUpAsyncWorker {
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final String callbackSecret;
+    private final String callbackUrl;
 
     public TopUpAsyncWorker(
             SimulationConfig simulationConfig,
             ObjectMapper objectMapper,
-            @Value("${biller.topupnet.callback-secret:}") String callbackSecret
+            @Value("${biller.topupnet.callback-secret:}") String callbackSecret,
+            @Value("${biller.topupnet.callback-url:http://app:8080/api/callbacks/topupnet}")
+            String callbackUrl
     ) {
         this.simulationConfig = simulationConfig;
         this.objectMapper = objectMapper;
         this.callbackSecret = callbackSecret;
+        this.callbackUrl = callbackUrl;
         this.restClient = RestClient.create();
     }
 
@@ -76,7 +80,7 @@ public class TopUpAsyncWorker {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception ex) {
-            log.warn("Failed to deliver callback to {} for paymentRef={}: {}", tx.getCallbackUrl(), tx.getPaymentRef(), ex.getMessage());
+            log.warn("Failed to deliver callback to {} for paymentRef={}: {}", callbackUrl, tx.getPaymentRef(), ex.getMessage());
         }
     }
 
@@ -97,7 +101,7 @@ public class TopUpAsyncWorker {
         }
 
         restClient.post()
-                .uri(tx.getCallbackUrl())
+                .uri(callbackUrl)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Callback-Signature", sign(body))
                 .body(body)

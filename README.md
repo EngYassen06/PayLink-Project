@@ -55,7 +55,7 @@ cd PayLink-Project
 docker compose up --build
 ```
 
-This starts MySQL and the application. Flyway creates the schema on first start.
+This starts MySQL, RabbitMQ, PayLink, and the three mock billers. Flyway creates the schema on first start. TopUpNet is reachable by the application on the internal Docker network only; it does not publish port 9003 to the host.
 
 | What | URL |
 |------|-----|
@@ -64,6 +64,8 @@ This starts MySQL and the application. Flyway creates the schema on first start.
 | MySQL | localhost:3306, database `paylink` |
 
 The app listens on port 8080 inside the container and is published on 8085.
+
+TopUpNet initiation requests use the `X-API-Key` header. The simulator sends callbacks only to its configured `TOPUPNET_CALLBACK_URL` (default `http://app:8080/api/callbacks/topupnet`) and signs each exact JSON body with HMAC-SHA256 in `X-Callback-Signature`. Docker Compose supplies local-development defaults for `TOPUPNET_API_SECRET` and `TOPUPNET_CALLBACK_SECRET`; set either environment variable to override it. These defaults are for local development only. When running the services outside Compose, configure matching API and callback secrets in both services; callbacks fail closed if the callback secret is unset.
 
 ### Run without Docker
 

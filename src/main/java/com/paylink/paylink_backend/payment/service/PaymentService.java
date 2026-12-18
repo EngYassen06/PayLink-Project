@@ -295,11 +295,34 @@ public class PaymentService {
                 .findByPaymentReferenceForUpdate(callback.paymentRef())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Payment not found for reference: " + callback.paymentRef()));
+        if (!payment.getPaymentReference().equals(callback.paymentRef())) {
+            throw new IllegalArgumentException("Callback payment reference does not match payment");
+        }
         if (!"TOPUPNET".equalsIgnoreCase(payment.getService().getBiller().getCode())) {
             throw new IllegalArgumentException("Callback payment is not for TopUpNet");
         }
         if (callback.amount().compareTo(payment.getBillAmount()) != 0) {
             throw new IllegalArgumentException("Callback amount does not match payment amount");
+        }
+        if (!payment.getWallet().getCurrency().equals(callback.currency())) {
+            throw new IllegalArgumentException("Callback currency does not match payment currency");
+        }
+
+        String storedPhoneNumber = paymentInputValueRepository
+                .findByPayment_IdAndServiceInputField_FieldKey(payment.getId(), "phone_number")
+                .map(PaymentInputValue::getValue)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Stored TopUpNet phone number was not found for payment"));
+        if (!storedPhoneNumber.equals(callback.phoneNumber())) {
+            throw new IllegalArgumentException("Callback phone number does not match payment");
+        }
+
+        Instant completedAt = callback.completedAt();
+        if (completedAt == null
+                || completedAt.isBefore(payment.getCreatedAt())
+                || completedAt.isAfter(Instant.now().plusSeconds(300))) {
+            throw new IllegalArgumentException(
+                    "Callback completion time is outside the permitted range");
         }
 
         String currentStatus = payment.getStatus();

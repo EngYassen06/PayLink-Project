@@ -1,6 +1,7 @@
 package com.paylink.paylink_backend.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,10 +167,12 @@ class BillerIntegrationTests {
     void topUpNetMapsAcceptedAndQueryStatuses() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<String> receivedRequest = new AtomicReference<>();
+        AtomicReference<String> receivedApiKey = new AtomicReference<>();
         server.createContext("/api/v1/topups", exchange -> {
             if (exchange.getRequestMethod().equals("POST")) {
                 receivedRequest.set(new String(exchange.getRequestBody().readAllBytes(),
                         StandardCharsets.UTF_8));
+                receivedApiKey.set(exchange.getRequestHeaders().getFirst("X-API-Key"));
                 sendJson(exchange, 202,
                         "{\"paymentRef\":\"PL-TOP-1\",\"status\":\"PENDING\","
                                 + "\"message\":\"accepted\",\"callbackDelivered\":false}");
@@ -183,7 +186,7 @@ class BillerIntegrationTests {
 
         TopUpNetAdapter adapter = new TopUpNetAdapter(
                 "http://127.0.0.1:" + server.getAddress().getPort(),
-                "http://app:8080/api/callbacks/topupnet",
+                "test-api-secret",
                 RestClient.create()
         );
 
@@ -191,7 +194,9 @@ class BillerIntegrationTests {
                 4L, "PL-TOP-1", "TOPUPNET", "01012345678", new BigDecimal("50.00")
         ));
         assertEquals("ACCEPTED", accepted.status());
-        assertTrue(receivedRequest.get().contains("api/callbacks/topupnet"));
+        assertEquals("test-api-secret", receivedApiKey.get());
+        assertTrue(receivedRequest.get().contains("\"phoneNumber\":\"01012345678\""));
+        assertFalse(receivedRequest.get().contains("callbackUrl"));
 
         BillerAdapter.BillerPayResponse success = adapter.queryStatus("PL-TOP-1");
         assertEquals("SUCCESS", success.status());

@@ -16,21 +16,20 @@ import org.springframework.web.client.RestClientResponseException;
 public class TopUpNetAdapter implements BillerAdapter {
 
     private final String baseUrl;
-    private final String callbackUrl;
+    private final String apiSecret;
     private final RestClient restClient;
 
     @Autowired
     public TopUpNetAdapter(
             @Value("${biller.topupnet.base-url:http://topupnet:9003}") String baseUrl,
-            @Value("${biller.topupnet.callback-url:http://app:8080/api/callbacks/topupnet}")
-            String callbackUrl
+            @Value("${biller.topupnet.api-secret:}") String apiSecret
     ) {
-        this(baseUrl, callbackUrl, createRestClient());
+        this(baseUrl, apiSecret, createRestClient());
     }
 
-    public TopUpNetAdapter(String baseUrl, String callbackUrl, RestClient restClient) {
+    public TopUpNetAdapter(String baseUrl, String apiSecret, RestClient restClient) {
         this.baseUrl = stripTrailingSlash(baseUrl);
-        this.callbackUrl = callbackUrl;
+        this.apiSecret = apiSecret;
         this.restClient = restClient;
     }
 
@@ -56,12 +55,12 @@ public class TopUpNetAdapter implements BillerAdapter {
         TopUpRequest payload = new TopUpRequest(
                 request.paymentReference(),
                 request.customerReference(),
-                request.amount(),
-                callbackUrl
+                request.amount()
         );
         try {
             TopUpResponse response = restClient.post()
                     .uri(baseUrl + "/api/v1/topups")
+                    .header("X-API-Key", apiSecret)
                     .body(payload)
                     .retrieve()
                     .body(TopUpResponse.class);
@@ -146,8 +145,7 @@ public class TopUpNetAdapter implements BillerAdapter {
     public record TopUpRequest(
             String paymentRef,
             String phoneNumber,
-            BigDecimal amount,
-            String callbackUrl
+            BigDecimal amount
     ) {}
 
     public record TopUpResponse(

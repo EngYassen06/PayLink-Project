@@ -35,7 +35,7 @@ public class TopUpService {
             }
             isNew.set(true);
             String operator = detectOperator(request.phoneNumber());
-            return new TopUpTransaction(ref, request.phoneNumber(), operator, request.amount(), request.callbackUrl());
+            return new TopUpTransaction(ref, request.phoneNumber(), operator, request.amount());
         });
 
         if (isNew.get()) {
@@ -54,9 +54,6 @@ public class TopUpService {
     public void replayCallback(String paymentRef) {
         TopUpTransaction tx = topUpRepository.findByPaymentRef(paymentRef)
                 .orElseThrow(() -> new ResourceNotFoundException("Top-up transaction not found for paymentRef: " + paymentRef));
-        if (tx.getCallbackUrl() == null || tx.getCallbackUrl().isBlank()) {
-            throw new ConflictException("Transaction has no callbackUrl");
-        }
         if (tx.getStatus() == com.paylink.mocks.toupnet.models.enums.TopUpStatus.PENDING
                 || tx.getCallbackPayload() == null) {
             throw new ConflictException("Transaction has no final callback result to replay");

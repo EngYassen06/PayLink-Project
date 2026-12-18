@@ -78,13 +78,13 @@ flowchart LR
   App -->|REST JSON| Electro[ElectroCo :9001]
   App -->|SOAP XML| Aqua[AquaCo :9002]
   App -->|Async REST JSON| TopUp[TopUpNet :9003]
-  TopUp -->|unsigned JSON callback| App
+  TopUp -->|HMAC-signed JSON callback| App
   MQ --> Notify[Notification consumer]
   MQ --> Commission[Commission consumer]
   MQ --> Recon[Reconciliation event listener]
 ```
 
-In the Compose network, biller URLs are `http://electroco:9001`, `http://aquaco:9002`, and `http://topupnet:9003`; TopUpNet's default callback URL is `http://app:8080/api/callbacks/topupnet`. The app publishes port 8080 as host port 8085. The main app defaults to MySQL and RabbitMQ on `localhost` when run outside Compose.
+In the Compose network, biller URLs are `http://electroco:9001`, `http://aquaco:9002`, and `http://topupnet:9003`; TopUpNet's configured callback URL is `http://app:8080/api/callbacks/topupnet`. The TopUpNet simulator is internal to the Compose network and does not publish port 9003. Compose supplies local-development defaults for `TOPUPNET_API_SECRET` and `TOPUPNET_CALLBACK_SECRET`; both can be overridden via environment variables. The app publishes port 8080 as host port 8085. The main app defaults to MySQL and RabbitMQ on `localhost` when run outside Compose.
 
 `GET /health` is a simple application-controller response. `/actuator/health` includes Spring health contributors and can return HTTP 503 when RabbitMQ or another configured dependency is unhealthy. Running locally therefore requires MySQL and RabbitMQ, not just the Java process.
 
@@ -122,7 +122,7 @@ In the Compose network, biller URLs are `http://electroco:9001`, `http://aquaco:
 - PayLink REST request/response bodies are JSON (`Content-Type: application/json`, `Accept: application/json`).
 - Protected PayLink endpoints require `Authorization: Bearer <JWT>`.
 - `POST /api/payments` additionally requires `Idempotency-Key: <opaque key>`; the database allows at most 64 characters.
-- TopUpNet's callback is JSON and currently has **no signature header**.
+- TopUpNet callback JSON is authenticated with an HMAC-SHA256 `X-Callback-Signature` header.
 - AquaCo accepts `text/xml` or `application/xml` on `POST /ws/water` and emits `text/xml`.
 - ElectroCo and TopUpNet mocks use JSON for REST request/response bodies.
 
@@ -190,7 +190,7 @@ Base URL in Compose: `http://localhost:8085`. The handlers below are from `src/m
 | GET | `/api/payments/{paymentReference}` | `PaymentController.getPayment` | Authenticated; own payment only | Reference path | 200 `PaymentResponse` |
 | GET | `/api/payments` | `PaymentController.getPaymentHistory` | Authenticated; own payments | No query parameters | 200 `PaymentResponse[]` |
 | GET | `/api/support/payments/{paymentReference}` | `SupportPaymentController.getPaymentWithHistory` | `SUPPORT`, `ADMIN` | Reference path | 200 `PaymentLookupResponse` |
-| POST | `/api/callbacks/topupnet` | `TopUpNetCallbackController.receiveCallback` | Public route; callback is unsigned | `TopUpNetCallbackRequest` JSON | 200 empty body |
+| POST | `/api/callbacks/topupnet` | `TopUpNetCallbackController.receiveCallback` | Public route; valid `X-Callback-Signature` HMAC required | `TopUpNetCallbackRequest` JSON | 200 empty body; 401 missing/invalid signature; 400 invalid callback |
 | PATCH | `/api/admin/users/{id}/kyc` | `KycController.verifyUser` | `ADMIN` | Customer `id` path; no body | 200 message JSON |
 | PATCH | `/api/support/users/{id}/block` | `AccountBlockController.blockUser` | `SUPPORT`, `ADMIN` | `BlockUserRequest` JSON | 200 message JSON |
 | PATCH | `/api/support/users/{id}/unblock` | `AccountBlockController.unblockUser` | `SUPPORT`, `ADMIN` | User `id` path; no body | 200 message JSON |
@@ -423,9 +423,9 @@ Faults use a SOAP `Fault` with `faultcode` and `faultstring`; malformed XML is r
 | Method/path | Handler | Request | Success / errors |
 |---|---|---|---|
 | GET `/health` | `HealthController.health` | None | 200 `status`, `service`, `timestamp` |
-| POST `/api/v1/topups` | `TopUpController.topUp` | `TopUpRequest` JSON | 202 `TopUpResponse`; 400 validation; 409 conflicting reuse of reference |
+| POST `/api/v1/topups` | `TopUpController.topUp` | `TopUpRequest` JSON; `X-API-Key` header | 202 `TopUpResponse`; 400 validation; 401 unauthorized; 409 conflicting reuse of reference |
 | GET `/api/v1/topups/{paymentRef}` | `TopUpController.getStatus` | Reference path | 200 `TopUpResponse`; 404 unknown reference |
-| POST `/api/v1/topups/{paymentRef}/callback` | `TopUpController.replayCallback` | No body | 202 empty; 404 unknown transaction; 409 missing callback URL/final callback payload |
+| POST `/api/v1/topups/{paymentRef}/callback` | `TopUpController.replayCallback` | No body | 202 empty; 404 unknown transaction; 409 no final callback payload |
 | GET `/api/v1/settlement` | `SettlementController.getSettlement` | None | 200 settlement summary |
 | GET `/api/v1/admin/config` | `AdminConfigController.getConfig` | None | 200 delay/failure mode/message |
 | PATCH `/api/v1/admin/config` | `AdminConfigController.updateConfig` | Nullable `delayMs`, `failureMode` | 200 updated config; no Bean Validation constraints are declared |
@@ -436,14 +436,13 @@ Request:
 {
   "paymentRef": "PAY-102",
   "phoneNumber": "01012345678",
-  "amount": 50.00,
-  "callbackUrl": "http://app:8080/api/callbacks/topupnet"
+  "amount": 50.00
 }
 ```
 
-`paymentRef`, `phoneNumber`, and `callbackUrl` are nonblank. Phone must match `^01[0125][0-9]{8}$`; amount is required and constrained to 5.00..1000.00; callback URL must start with `http://` or `https://`. Response fields are `paymentRef`, `phoneNumber`, `operator`, `amount`, `currency`, `status` (`PENDING`, `SUCCESS`, `FAILED`), `callbackDelivered`, and `message`.
+`POST /api/v1/topups` requires `X-API-Key` matching the configured `TOPUPNET_API_SECRET`. `paymentRef` and `phoneNumber` are nonblank. Phone must match `^01[0125][0-9]{8}$`; amount is required and constrained to 5.00..1000.00. A legacy caller-supplied `callbackUrl` is ignored. Response fields are `paymentRef`, `phoneNumber`, `operator`, `amount`, `currency`, `status` (`PENDING`, `SUCCESS`, `FAILED`), `callbackDelivered`, and `message`.
 
-TopUpNet atomically stores by payment reference. A repeated request with the same phone and amount returns the stored transaction; a different phone or amount yields 409. New requests are processed asynchronously. After delay, the worker stores a final state and callback payload, then POSTs that exact JSON to the saved callback URL. The callback replay endpoint POSTs the stored payload without changing the transaction state/timestamps and returns 202.
+TopUpNet atomically stores by payment reference, phone, and amount. A repeated request with the same phone and amount returns the stored transaction; a different phone or amount yields 409. New requests are processed asynchronously. After delay, the worker stores a final state and callback payload, then POSTs that exact JSON only to the configured `TOPUPNET_CALLBACK_URL`. The callback replay endpoint re-signs and POSTs the stored payload to that same fixed URL without changing the transaction state/timestamps and returns 202.
 
 Settlement fields: `currency`, `totalTransactions`, `successfulTransactions`, `failedTransactions`, `pendingTransactions`, `totalSuccessfulAmount`, and `transactions[]` (`TopUpResponse`).
 
@@ -451,9 +450,10 @@ Settlement fields: `currency`, `totalTransactions`, `successfulTransactions`, `f
 
 | Property | Implemented value |
 |---|---|
-| HTTP request | `POST` to the `callbackUrl` supplied to TopUpNet |
+| HTTP request | `POST` to the configured `TOPUPNET_CALLBACK_URL`; callers cannot select the destination |
 | Default PayLink receiver | `http://app:8080/api/callbacks/topupnet` in Compose; the PayLink route is `/api/callbacks/topupnet` |
-| Headers | `Content-Type: application/json`; no signature/authentication header |
+| Headers | `Content-Type: application/json`; `X-Callback-Signature` containing lowercase hex HMAC-SHA256 of the exact raw body |
+| Signature key | Shared `TOPUPNET_CALLBACK_SECRET`; PayLink rejects missing/invalid signatures with 401 before parsing or settlement |
 | Callback status values | Lowercase `"success"` or `"failed"` |
 | Receiver success | HTTP 200 with no response body |
 | Duplicate processing | Payment-state guard ignores callbacks after a terminal state and logs; no second hold/capture/release/outbox posting |
@@ -473,7 +473,7 @@ Body emitted by `TopUpAsyncWorker` and accepted by `TopUpNetCallbackRequest`:
 }
 ```
 
-`paymentRef`, `phoneNumber`, `operator`, `currency`, `status` are required nonblank strings; `amount` is required decimal; `completedAt` is required ISO-8601 instant; `failureReason` is nullable string. The service enforces exact allowed statuses, TopUpNet biller ownership, and amount equality. It does not currently compare callback phone/operator/currency/timestamp against the original request.
+`paymentRef`, `phoneNumber`, `operator`, `currency`, `status` are required nonblank strings; `amount` is required decimal; `completedAt` is required ISO-8601 instant; `failureReason` is nullable string. The service validates the payment reference, TopUpNet biller, amount, stored wallet currency, stored `phone_number`, and a completion time no earlier than payment creation or more than five minutes in the future. Valid duplicates are ignored and logged.
 
 ## 6. Execution flows
 
@@ -568,12 +568,12 @@ The payment-create method itself has a database transaction. Service helpers als
 
 ### TopUpNet callback
 
-`TopUpNetCallbackController.receiveCallback` validates JSON, delegates to `PaymentService.processTopUpNetCallback`, then returns 200. The service validates lowercase terminal status, locks the payment row by reference, checks biller code and amount, and only processes states `SentToBiller` or `Unknown`.
+`TopUpNetCallbackController.receiveCallback` verifies the raw-body HMAC-SHA256 signature before parsing and validating JSON, delegates to `PaymentService.processTopUpNetCallback`, then returns 200. The service validates lowercase terminal status, locks the payment row by reference, checks biller, amount, wallet currency, stored phone number, and completion time, and only processes states `SentToBiller` or `Unknown`.
 
 - `success`: transition to `Completed`, clear retry action, capture hold, write history/outbox, and prepare commission if agent-associated.
 - `failed`: transition to `Failed`, persist failure reason, clear retry action, release hold, transition to `Refunded`, and write failure outbox.
 - Any callback after a terminal/non-waiting state is logged and ignored. Row locking and the state check provide application-level idempotency.
-- Unknown payment reference returns 404; invalid status/biller/amount returns 400. The callback URL is public and the payload is unsigned, so validation is not cryptographic sender authentication.
+- Unknown payment reference returns 404; invalid status, transaction details, or completion time returns 400. The route is `permitAll` at the Spring Security layer but requires a valid HMAC signature at the controller.
 
 ### Notifications and commission
 
@@ -662,9 +662,9 @@ Unified inquiry records contain biller code/reference, customer name, amount, cu
 |---|---|---|---|---|
 | `ElectroCoAdapter` | `ELECTROCO` | GET `/api/v1/bills/{meterNumber}`, POST `/api/v1/payments`, GET `/api/v1/payments/{paymentRef}` | 10s connect and read | 4xx on payment is `FAILED`; lookup errors, 5xx, connection/timeout, unexpected statuses are `UNKNOWN`; only `PENDING` maps to `ACCEPTED` |
 | `AquaCoAdapter` | `AQUACO` | SOAP XML POST `/ws/water` with inquiry/payment/status operation tags | 10s connect and read | `PAID` maps success; payment SOAP faults/4xx map `FAILED`; status faults and HTTP errors map `UNKNOWN`; DOM parser disables DTD/external entity/XInclude expansion |
-| `TopUpNetAdapter` | `TOPUPNET` | POST `/api/v1/topups`, GET `/api/v1/topups/{paymentRef}` | 10s connect and read | Pending -> `ACCEPTED`; success -> `SUCCESS`; failed -> `FAILED`; status lookup errors -> `UNKNOWN`; request includes configured callback URL |
+| `TopUpNetAdapter` | `TOPUPNET` | POST `/api/v1/topups`, GET `/api/v1/topups/{paymentRef}` | 10s connect and read | Sends `X-API-Key`; pending -> `ACCEPTED`; success -> `SUCCESS`; failed -> `FAILED`; status lookup errors -> `UNKNOWN` |
 
-Default service base URLs are configured through `biller.electroco.base-url`, `biller.aquaco.base-url`, and `biller.topupnet.base-url`. TopUpNet callback is controlled by `biller.topupnet.callback-url`.
+Default service base URLs are configured through `biller.electroco.base-url`, `biller.aquaco.base-url`, and `biller.topupnet.base-url`. TopUpNet request authentication uses `biller.topupnet.api-secret`; callback signing uses `biller.topupnet.callback-secret`. The simulator's fixed callback destination is configured by `TOPUPNET_CALLBACK_URL`.
 
 ### ElectroCo wire format
 
@@ -680,7 +680,7 @@ Request uses `paymentRef`, `meterNumber`, and decimal `amount`. A normal respons
 
 ### TopUpNet wire format
 
-The adapter sends `{paymentRef, phoneNumber, amount, callbackUrl}` and consumes the asynchronous response schema described earlier. `inquire` currently returns a synthetic `ACCEPTED` inquiry record locally; it does not call a TopUpNet inquiry endpoint.
+The adapter sends `{paymentRef, phoneNumber, amount}` with `X-API-Key` and consumes the asynchronous response schema described earlier. `inquire` currently returns a synthetic `ACCEPTED` inquiry record locally; it does not call a TopUpNet inquiry endpoint.
 
 ### Fault isolation / behavior boundaries
 
@@ -812,11 +812,11 @@ Passwords are stored as BCrypt hashes. Registration cannot choose a privileged r
 
 ### Callback and input security
 
-- TopUpNet callback route is `permitAll`, unsigned, and therefore unauthenticated at transport/application level. Business checks validate reference, biller, amount, status, and allowable payment state; use network controls/signature verification in a production deployment.
-- Callback data is parsed/validated as JSON. It is not safe to treat `phoneNumber`, `operator`, `currency`, or `completedAt` as verified because the service does not compare them with stored values.
+- TopUpNet callback route is `permitAll` in Spring Security but requires `X-Callback-Signature`, an HMAC-SHA256 signature using `TOPUPNET_CALLBACK_SECRET`, before the controller processes it. The simulator also requires `X-API-Key` using `TOPUPNET_API_SECRET` on initiation requests.
+- Callback settlement validates reference, biller, amount, wallet currency, stored phone number, status, and completion timestamp before changing payment state or wallet holds.
 - AquaCo adapter's XML parser disables DTD/external entities and disallows external DTD/schema access.
 - Main API uses Bean Validation selectively; fee/promotion rules also have manual validation. Dynamic service input values are stored and forwarded as text; service-specific pattern validation is exposed by catalog DTO but `PaymentService` does not apply the configured pattern.
-- Mock servers and their admin simulation endpoints do not configure authentication. Do not expose them on an untrusted network.
+- ElectroCo and AquaCo mock endpoints and TopUpNet's admin/simulation endpoints do not configure authentication. TopUpNet initiation requires its API key; Compose keeps the simulator internal to the Docker network.
 
 ## 11. Tests and validation
 
@@ -845,7 +845,7 @@ Each mock module has a Spring context test and integration tests:
 - AquaCo `AquaIntegrationTests`: SOAP inquiry/payment validation, reference conflict, payment-status lookup, inquiry reference field, simulation failure.
 - TopUpNet `TopUpIntegrationTests`: asynchronous status/callback, idempotency conflict, failure mode, callback replay with same payload and unchanged stored transaction.
 
-Test strategy boundaries: the main adapter integration tests use locally hosted test HTTP endpoints instead of calling external billers. TopUpNet/AquaCo/ElectroCo tests exercise mock application routes. There are no production provider tests, load/performance benchmarks proving NFR-2 throughput, or cryptographic callback-signature tests.
+Test strategy boundaries: the main adapter integration tests use locally hosted test HTTP endpoints instead of calling external billers. TopUpNet/AquaCo/ElectroCo tests exercise mock application routes. There are no production provider tests or load/performance benchmarks proving NFR-2 throughput.
 
 ## 12. Implementation notes, gaps, and discrepancies
 
@@ -858,7 +858,7 @@ These are source observations, not proposed changes:
 5. **AquaCo input is not seeded.** `PaymentService` requires an active required service field to derive the biller reference. V3 seeds `meter_number` and `phone_number`, but not AquaCo `bill_id`; consequently the default seeded water service has no required reference and payment creation fails before holding funds until the catalog data is augmented.
 6. **Payment DTO has unused request data.** `promotionId` is accepted but `PaymentService` selects the first currently active promotion for the biller's ID instead. Also, configured `ServiceInputField.validationPattern` is not applied on payment submission.
 7. **TopUpNet accepted state is not persisted as a dedicated payment status.** Adapter returns `ACCEPTED`; `PaymentService` stores it as `Unknown` and schedules a status retry, while the callback can still complete payments in `SentToBiller` or `Unknown`.
-8. **Callback authentication/deduplication differs from stronger design language.** `/api/callbacks/**` is explicitly public. Payloads are unsigned. The `callback_event`/`biller_interaction` tables are not written by the current callback code; duplicate protection is the locked payment status check and an application log.
+8. **Callback event tables are not used by current callback code.** The `callback_event`/`biller_interaction` tables are not written by the current callback code; duplicate protection is the locked payment status check and an application log. The TopUpNet callback itself is HMAC-authenticated despite the route being `permitAll`.
 9. **Fee income is not posted by current Java code.** `FEE_INCOME` is present in schema/type constraints, payment holds include bill plus fee, but no Java ledger writer for `FEE_INCOME` was found. The README's claim that fee income is credited is not evidenced by current implementation.
 10. **Post-completion refunds are not available.** `WalletServiceImpl.refundFunds` throws `UnsupportedOperationException`. `Refunded` currently follows release of an un-captured hold after definitive failure.
 11. **Settlement ingestion is JSON, not file parsing.** The API accepts a settlement file name and record list in one JSON request; no upload/CSV parser was found. Difference review/resolve endpoints were also not found.
