@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import com.paylink.paylink_backend.common.entity.User;
 import org.junit.jupiter.api.AfterEach;
+import org.mockito.InOrder;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -232,8 +233,10 @@ class FeeAdminControllerTest {
 
         assertNotNull(result);
 
-        verify(feeTierRepository).deleteByFeeRule_Id(3);
-        verify(feeTierRepository, times(2)).save(any());
+        InOrder inOrder = inOrder(feeTierRepository);
+        inOrder.verify(feeTierRepository).deleteByFeeRule_Id(3);
+        inOrder.verify(feeTierRepository).flush();
+        inOrder.verify(feeTierRepository, times(2)).save(any());
         verify(feeRuleRepository).save(feeRule);
     }
 

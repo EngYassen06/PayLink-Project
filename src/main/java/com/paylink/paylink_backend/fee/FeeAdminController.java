@@ -107,6 +107,7 @@ public class FeeAdminController {
                 }
 
                 feeTierRepository.deleteByFeeRule_Id(feeRule.getId());
+                feeTierRepository.flush();
 
                 for (FeeUpdateRequest.TierRequest tierRequest : request.tiers()) {
                     FeeTier tier = new FeeTier();
