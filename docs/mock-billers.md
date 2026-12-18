@@ -8,13 +8,18 @@ This document summarizes the implemented mock-biller APIs. The services run on:
 | AquaCo | 9002 | SOAP-style XML over HTTP |
 | TopUpNet | 9003 (Docker network only) | REST / JSON with async callback |
 
-## ElectroCo
+## ElectroCo (API v2)
 
-- Bill inquiry: `GET /api/v1/bills/{meterNumber}`
-- Update meter reading: `PUT /api/v1/bills/{meterNumber}/reading`
-- Submit payment: `POST /api/v1/payments`
-- Payment status: `GET /api/v1/payments/{paymentRef}`
-- Use JSON request/response bodies and exact decimal values represented by JSON strings or decimal numbers.
+- Bill inquiry: `GET /api/v2/bills/{meter_id}`
+- Update meter reading: `PUT /api/v2/bills/{meter_id}/reading`
+- Submit payment: `POST /api/v2/payments`
+- Payment status: `GET /api/v2/payments/{transaction_ref}`
+- **Field names (v2):** `meter_id`, `subscriber_name`, `transaction_ref`, `amount_due_piasters`, `amount_piasters`.
+- **Amounts:** Integer piasters (`EGP × 100`, e.g., `352.50 EGP` = `35250`).
+- **Authentication:** Every `GET`/`POST` request must include `X-ElectroCo-Signature: <lowercase hex HMAC-SHA256>` signed with `ELECTROCO_API_SECRET`:
+  - `POST /api/v2/payments`: HMAC-SHA256 over the exact raw UTF-8 JSON body bytes.
+  - `GET /api/v2/bills/{meter_id}` and `GET /api/v2/payments/{transaction_ref}`: HMAC-SHA256 over `"GET:" + requestPath` (UTF-8 bytes).
+  - Missing or invalid signatures return `401 Unauthorized`.
 
 ## AquaCo
 

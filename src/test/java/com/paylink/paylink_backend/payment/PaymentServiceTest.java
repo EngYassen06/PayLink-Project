@@ -591,15 +591,15 @@ class PaymentServiceTest {
         AtomicReference<String> electroBody = new AtomicReference<>();
         AtomicReference<String> aquaBody = new AtomicReference<>();
         AtomicReference<String> topUpBody = new AtomicReference<>();
-        server.createContext("/api/v1/payments", exchange -> {
+        server.createContext("/api/v2/payments", exchange -> {
             String body = readBody(exchange);
             electroBody.set(body);
-            String paymentRef = body.split("\"paymentRef\":\"")[1].split("\"")[0];
-            String meterNumber = body.split("\"meterNumber\":\"")[1].split("\"")[0];
-            String amount = body.split("\"amount\":")[1].split("[,}]")[0];
+            String transactionRef = body.split("\"transaction_ref\":\"")[1].split("\"")[0];
+            String meterId = body.split("\"meter_id\":\"")[1].split("\"")[0];
+            String amountPiasters = body.split("\"amount_piasters\":")[1].split("[,}]")[0];
             sendResponse(exchange, 200, "application/json",
-                    "{\"paymentRef\":\"" + paymentRef + "\",\"meterNumber\":\""
-                            + meterNumber + "\",\"amount\":" + amount
+                    "{\"transaction_ref\":\"" + transactionRef + "\",\"meter_id\":\""
+                            + meterId + "\",\"amount_piasters\":" + amountPiasters
                             + ",\"currency\":\"EGP\",\"status\":\"SUCCESS\",\"message\":\"paid\"}");
         });
         server.createContext("/ws/water", exchange -> {
@@ -626,7 +626,7 @@ class PaymentServiceTest {
 
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         BillerGateway actualGateway = new BillerGatewayImpl(new BillerAdapterFactory(List.of(
-                new ElectroCoAdapter(baseUrl, RestClient.create()),
+                new ElectroCoAdapter(baseUrl, "test-electroco-secret", RestClient.create()),
                 new AquaCoAdapter(baseUrl, RestClient.create()),
                 new TopUpNetAdapter(baseUrl, "test-api-secret",
                         RestClient.create())
@@ -660,7 +660,8 @@ class PaymentServiceTest {
                 EMAIL
         );
         assertEquals("Completed", electroResult.status());
-        assertTrue(electroBody.get().contains("\"meterNumber\":\"MTR-123\""));
+        assertTrue(electroBody.get().contains("\"meter_id\":\"MTR-123\""));
+        assertTrue(electroBody.get().contains("\"amount_piasters\":35000"));
 
         biller.setCode("AQUACO");
         field.setFieldKey("billId");

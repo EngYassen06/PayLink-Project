@@ -1,33 +1,50 @@
 package com.paylink.paylink_backend.integration;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.util.UriUtils;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 @Component
 public class ElectroCoAdapter implements BillerAdapter {
 
+    public static final String SIGNATURE_HEADER = "X-ElectroCo-Signature";
+
     private final String baseUrl;
+    private final String apiSecret;
     private final RestClient restClient;
+    private final ObjectMapper objectMapper;
 
     @Autowired
     public ElectroCoAdapter(
-            @Value("${biller.electroco.base-url:http://electroco:9001}") String baseUrl
+            @Value("${biller.electroco.base-url:http://electroco:9001}") String baseUrl,
+            @Value("${biller.electroco.api-secret:}") String apiSecret
     ) {
-        this(baseUrl, createRestClient());
+        this(baseUrl, apiSecret, createRestClient());
     }
 
-    public ElectroCoAdapter(String baseUrl, RestClient restClient) {
+    public ElectroCoAdapter(String baseUrl, String apiSecret, RestClient restClient) {
         this.baseUrl = stripTrailingSlash(baseUrl);
+        this.apiSecret = apiSecret;
         this.restClient = restClient;
+        this.objectMapper = new ObjectMapper();
     }
 
     @Override
@@ -36,20 +53,32 @@ public class ElectroCoAdapter implements BillerAdapter {
     }
 
     @Override
+    public void validateConfiguration() {
+        if (apiSecret == null || apiSecret.isBlank()) {
+            throw new IllegalStateException("ElectroCo API secret is not configured");
+        }
+    }
+
+    @Override
     public BillerInquiryResponse inquire(BillerInquiryRequest request) {
+        validateConfiguration();
+        String encodedMeterId = UriUtils.encodePathSegment(
+                request.customerReference(), StandardCharsets.UTF_8);
+        String path = "/api/v2/bills/" + encodedMeterId;
         try {
-            ElectroBillResponse response = restClient.get()
-                    .uri(baseUrl + "/api/v1/bills/" + request.customerReference())
+            ElectroBillV2Response response = restClient.get()
+                    .uri(baseUrl + "/api/v2/bills/{meterId}", request.customerReference())
+                    .header(SIGNATURE_HEADER, signGet(path))
                     .retrieve()
-                    .body(ElectroBillResponse.class);
+                    .body(ElectroBillV2Response.class);
             if (response == null) {
                 return unknownInquiry("Empty inquiry response");
             }
             return new BillerInquiryResponse(
                     "ELECTROCO",
-                    response.meterNumber(),
-                    response.customerName(),
-                    response.amountDue(),
+                    response.meterId(),
+                    response.subscriberName(),
+                    fromPiasters(response.amountDuePiasters()),
                     response.currency(),
                     response.status()
             );
@@ -65,23 +94,27 @@ public class ElectroCoAdapter implements BillerAdapter {
 
     @Override
     public BillerPayResponse pay(BillerPayRequest request) {
-        ElectroPaymentRequest payload = new ElectroPaymentRequest(
+        validateConfiguration();
+        ElectroPaymentV2Request payload = new ElectroPaymentV2Request(
                 request.paymentReference(),
                 request.customerReference(),
-                request.amount()
+                toPiasters(request.amount())
         );
+        byte[] rawBody = serializePayload(payload);
         try {
-            ElectroPaymentResponse response = restClient.post()
-                    .uri(baseUrl + "/api/v1/payments")
-                    .body(payload)
+            ElectroPaymentV2Response response = restClient.post()
+                    .uri(baseUrl + "/api/v2/payments")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(SIGNATURE_HEADER, sign(rawBody))
+                    .body(rawBody)
                     .retrieve()
-                    .body(ElectroPaymentResponse.class);
+                    .body(ElectroPaymentV2Response.class);
             if (response == null) {
                 return response("UNKNOWN", null, "Empty payment response");
             }
             if ("SUCCESS".equalsIgnoreCase(response.status())) {
                 return BillerAdapter.verifyTerminalResponse(
-                        terminalResponse("SUCCESS", response.paymentRef(), response.message(), response),
+                        terminalResponse("SUCCESS", response.transactionRef(), response.message(), response),
                         request.paymentReference(),
                         request.amount(),
                         request.customerReference(),
@@ -90,7 +123,7 @@ public class ElectroCoAdapter implements BillerAdapter {
             }
             if ("FAILED".equalsIgnoreCase(response.status())) {
                 return BillerAdapter.verifyTerminalResponse(
-                        terminalResponse("FAILED", response.paymentRef(), response.message(), response),
+                        terminalResponse("FAILED", response.transactionRef(), response.message(), response),
                         request.paymentReference(),
                         request.amount(),
                         request.customerReference(),
@@ -98,9 +131,9 @@ public class ElectroCoAdapter implements BillerAdapter {
                 );
             }
             if ("PENDING".equalsIgnoreCase(response.status())) {
-                return response("ACCEPTED", response.paymentRef(), response.message());
+                return response("ACCEPTED", response.transactionRef(), response.message());
             }
-            return response("UNKNOWN", response.paymentRef(), response.message());
+            return response("UNKNOWN", response.transactionRef(), response.message());
         } catch (RestClientResponseException ex) {
             HttpStatusCode status = ex.getStatusCode();
             if (status.value() == 400) {
@@ -116,17 +149,21 @@ public class ElectroCoAdapter implements BillerAdapter {
 
     @Override
     public BillerPayResponse queryStatus(String paymentRef) {
+        validateConfiguration();
+        String encodedPaymentRef = UriUtils.encodePathSegment(paymentRef, StandardCharsets.UTF_8);
+        String path = "/api/v2/payments/" + encodedPaymentRef;
         try {
-            ElectroPaymentResponse response = restClient.get()
-                    .uri(baseUrl + "/api/v1/payments/" + paymentRef)
+            ElectroPaymentV2Response response = restClient.get()
+                    .uri(baseUrl + "/api/v2/payments/{paymentRef}", paymentRef)
+                    .header(SIGNATURE_HEADER, signGet(path))
                     .retrieve()
-                    .body(ElectroPaymentResponse.class);
+                    .body(ElectroPaymentV2Response.class);
             if (response == null) {
                 return response("UNKNOWN", paymentRef, "Empty status response");
             }
             if ("SUCCESS".equalsIgnoreCase(response.status())) {
                 return BillerAdapter.verifyTerminalResponse(
-                        terminalResponse("SUCCESS", response.paymentRef(), response.message(), response),
+                        terminalResponse("SUCCESS", response.transactionRef(), response.message(), response),
                         paymentRef,
                         null,
                         null,
@@ -135,7 +172,7 @@ public class ElectroCoAdapter implements BillerAdapter {
             }
             if ("FAILED".equalsIgnoreCase(response.status())) {
                 return BillerAdapter.verifyTerminalResponse(
-                        terminalResponse("FAILED", response.paymentRef(), response.message(), response),
+                        terminalResponse("FAILED", response.transactionRef(), response.message(), response),
                         paymentRef,
                         null,
                         null,
@@ -143,9 +180,9 @@ public class ElectroCoAdapter implements BillerAdapter {
                 );
             }
             if ("PENDING".equalsIgnoreCase(response.status())) {
-                return response("ACCEPTED", response.paymentRef(), response.message());
+                return response("ACCEPTED", response.transactionRef(), response.message());
             }
-            return response("UNKNOWN", response.paymentRef(), response.message());
+            return response("UNKNOWN", response.transactionRef(), response.message());
         } catch (RestClientResponseException ex) {
             return response("UNKNOWN", paymentRef,
                     "ElectroCo status lookup returned HTTP " + ex.getStatusCode().value());
@@ -175,11 +212,52 @@ public class ElectroCoAdapter implements BillerAdapter {
             String status,
             String reference,
             String message,
-            ElectroPaymentResponse response
+            ElectroPaymentV2Response response
     ) {
         return new BillerPayResponse(
-                status, reference, message, response.meterNumber(), response.amount(), response.currency()
+                status,
+                reference,
+                message,
+                response.meterId(),
+                fromPiasters(response.amountPiasters()),
+                response.currency()
         );
+    }
+
+    private byte[] serializePayload(ElectroPaymentV2Request payload) {
+        try {
+            return objectMapper.writeValueAsBytes(payload);
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Failed to serialize ElectroCo v2 payment request", ex);
+        }
+    }
+
+    private String signGet(String requestPath) {
+        return sign(("GET:" + requestPath).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String sign(byte[] payload) {
+        try {
+            Mac hmac = Mac.getInstance("HmacSHA256");
+            hmac.init(new SecretKeySpec(
+                    apiSecret.getBytes(StandardCharsets.UTF_8),
+                    "HmacSHA256"
+            ));
+            return HexFormat.of().formatHex(hmac.doFinal(payload));
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Unable to sign ElectroCo request", ex);
+        }
+    }
+
+    static long toPiasters(BigDecimal amountEgp) {
+        if (amountEgp == null) {
+            throw new IllegalArgumentException("ElectroCo amount is required");
+        }
+        return amountEgp.movePointRight(2).longValueExact();
+    }
+
+    static BigDecimal fromPiasters(Long piasters) {
+        return piasters == null ? null : BigDecimal.valueOf(piasters, 2);
     }
 
     private static RestClient createRestClient() {
@@ -200,24 +278,41 @@ public class ElectroCoAdapter implements BillerAdapter {
         return body.replaceAll("\\s+", " ").trim();
     }
 
-    public record ElectroBillResponse(
-            String meterNumber,
-            String customerName,
-            BigDecimal amountDue,
+    public record ElectroBillV2Response(
+            @JsonProperty("meter_id")
+            String meterId,
+
+            @JsonProperty("subscriber_name")
+            String subscriberName,
+
+            @JsonProperty("amount_due_piasters")
+            Long amountDuePiasters,
+
             String currency,
             String status
     ) {}
 
-    public record ElectroPaymentRequest(
-            String paymentRef,
-            String meterNumber,
-            BigDecimal amount
+    public record ElectroPaymentV2Request(
+            @JsonProperty("transaction_ref")
+            String transactionRef,
+
+            @JsonProperty("meter_id")
+            String meterId,
+
+            @JsonProperty("amount_piasters")
+            long amountPiasters
     ) {}
 
-    public record ElectroPaymentResponse(
-            String paymentRef,
-            String meterNumber,
-            BigDecimal amount,
+    public record ElectroPaymentV2Response(
+            @JsonProperty("transaction_ref")
+            String transactionRef,
+
+            @JsonProperty("meter_id")
+            String meterId,
+
+            @JsonProperty("amount_piasters")
+            Long amountPiasters,
+
             String currency,
             String status,
             String message
