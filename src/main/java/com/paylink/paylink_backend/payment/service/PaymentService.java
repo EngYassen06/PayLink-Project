@@ -180,6 +180,21 @@ public class PaymentService {
 
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
+        if (!Boolean.TRUE.equals(service.getIsActive())
+                || service.getBiller() == null
+                || !Boolean.TRUE.equals(service.getBiller().getIsActive())) {
+            throw new IllegalArgumentException("Biller or service is not active");
+        }
+        if (service.getMinAmount() != null
+                && request.billAmount().compareTo(service.getMinAmount()) < 0) {
+            throw new IllegalArgumentException(
+                    "Bill amount is below the service minimum of " + service.getMinAmount());
+        }
+        if (service.getMaxAmount() != null
+                && request.billAmount().compareTo(service.getMaxAmount()) > 0) {
+            throw new IllegalArgumentException(
+                    "Bill amount exceeds the service maximum of " + service.getMaxAmount());
+        }
         String customerReference = getRequiredCustomerReference(service, request.inputValues());
         billerGateway.validateConfiguration(service.getBiller().getCode());
 
@@ -338,8 +353,12 @@ public class PaymentService {
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
+            String failureReason = (response.message() != null && !response.message().isBlank())
+                    ? response.message()
+                    : "BILLER_REFUSED";
             PaymentStateFactory.from(payment.getStatus()).fail(payment);
             payment.setFailureCode("BILLER_REFUSED");
+            payment.setFailureMessage(failureReason);
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
@@ -352,6 +371,10 @@ public class PaymentService {
             paymentRepository.save(payment);
             recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
             recordFailedOutboxEvent(payment, "BILLER_REFUSED");
+
+        } else if (response != null && "ACCEPTED".equals(response.status())) {
+            payment.setUpdatedAt(Instant.now());
+            paymentRepository.save(payment);
 
         } else {
             PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);

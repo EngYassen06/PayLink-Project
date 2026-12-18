@@ -44,7 +44,7 @@ public class VelocityCheck extends FraudCheckHandler {
         Instant since = Instant.now().minusSeconds(windowSeconds);
         long recentCount = paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(userId, since);
 
-        if (recentCount >= maxPayments) {
+        if (recentCount > maxPayments) {
             SystemConfig blockMinutesConfig = systemConfigRepository
                     .findById("velocity.block_minutes")
                     .orElseThrow(() -> new IllegalStateException("Missing config key: velocity.block_minutes"));

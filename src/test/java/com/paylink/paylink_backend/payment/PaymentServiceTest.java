@@ -106,9 +106,11 @@ class PaymentServiceTest {
         Biller biller = new Biller();
         biller.setId(5);
         biller.setCode("ELECTROCO");
+        biller.setIsActive(true);
 
         billerService = new BillerService();
         billerService.setBiller(biller);
+        billerService.setIsActive(true);
 
         FeeRule feeRule = new FeeRule();
         billerService.setFeeRule(feeRule);
@@ -682,7 +684,7 @@ class PaymentServiceTest {
                         Map.of(100, " 01012345678 ")),
                 EMAIL
         );
-        assertEquals("Unknown", topUpResult.status());
+        assertEquals("SentToBiller", topUpResult.status());
         assertTrue(topUpBody.get().contains("\"phoneNumber\":\"01012345678\""));
         assertEquals("01012345678", savedInputValues.get("phone_number"));
         server.stop(0);

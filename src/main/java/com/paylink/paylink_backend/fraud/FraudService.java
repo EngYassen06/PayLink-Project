@@ -1,5 +1,6 @@
 package com.paylink.paylink_backend.fraud;
 
+import com.paylink.paylink_backend.common.exception.FraudCheckException;
 import com.paylink.paylink_backend.common.repository.WalletRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +24,7 @@ public class FraudService {
         this.walletRepository = walletRepository;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = FraudCheckException.class)
     public void validatePayment(Integer userId, BigDecimal amount) {
         walletRepository.findByUserIdForUpdate(userId);
         chainHead.handle(userId, amount);
