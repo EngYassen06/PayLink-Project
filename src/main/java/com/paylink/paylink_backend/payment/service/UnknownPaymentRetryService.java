@@ -84,7 +84,10 @@ public class UnknownPaymentRetryService {
         if (response != null && "SUCCESS".equals(response.status())) {
             completePayment(payment, fromStatus, response.billerReference(), "BILLER_CONFIRMED");
         } else if (response != null && "FAILED".equals(response.status())) {
-            failAndRefundPayment(payment, fromStatus, "BILLER_REFUSED", "BILLER_REFUSED");
+            String failureReason = (response.message() != null && !response.message().isBlank())
+                    ? response.message()
+                    : "BILLER_REFUSED";
+            failAndRefundPayment(payment, fromStatus, "BILLER_REFUSED", failureReason, "BILLER_REFUSED");
         } else {
             handleStillUnknown(payment);
         }
@@ -102,7 +105,7 @@ public class UnknownPaymentRetryService {
         if (confirmed) {
             completePayment(payment, "Unknown", payment.getBillerReference(), trigger);
         } else {
-            failAndRefundPayment(payment, "Unknown", failureCode, trigger);
+            failAndRefundPayment(payment, "Unknown", failureCode, failureCode, trigger);
         }
         return true;
     }
@@ -172,10 +175,12 @@ public class UnknownPaymentRetryService {
             Payment payment,
             String fromStatus,
             String failureCode,
+            String failureMessage,
             String trigger
     ) {
         PaymentStateFactory.from(payment.getStatus()).fail(payment);
         payment.setFailureCode(failureCode);
+        payment.setFailureMessage(failureMessage);
         payment.setNextActionAt(null);
         payment.setUpdatedAt(Instant.now());
         paymentRepository.save(payment);

@@ -40,24 +40,24 @@ class VelocityCheckTest {
         when(systemConfigRepository.findById("velocity.window_seconds"))
                 .thenReturn(Optional.of(config("velocity.window_seconds", "60")));
         when(systemConfigRepository.findById("velocity.max_payments"))
-                .thenReturn(Optional.of(config("velocity.max_payments", "3")));
+                .thenReturn(Optional.of(config("velocity.max_payments", "5")));
         when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(Instant.class)))
-                .thenReturn(2L);
+                .thenReturn(5L);
 
         assertTrue(velocityCheck.handle(1, new BigDecimal("100")));
         verifyNoInteractions(velocityBlockRecorder);
     }
 
     @Test
-    void handle_reachesVelocityThreshold_recordsBlockAndThrowsException() {
+    void handle_exceedsVelocityThreshold_recordsBlockAndThrowsException() {
         when(systemConfigRepository.findById("velocity.window_seconds"))
                 .thenReturn(Optional.of(config("velocity.window_seconds", "60")));
         when(systemConfigRepository.findById("velocity.max_payments"))
-                .thenReturn(Optional.of(config("velocity.max_payments", "3")));
+                .thenReturn(Optional.of(config("velocity.max_payments", "5")));
         when(systemConfigRepository.findById("velocity.block_minutes"))
                 .thenReturn(Optional.of(config("velocity.block_minutes", "10")));
         when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(Instant.class)))
-                .thenReturn(3L);
+                .thenReturn(6L);
 
         assertThrows(FraudCheckException.class,
                 () -> velocityCheck.handle(1, new BigDecimal("100")));

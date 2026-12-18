@@ -29,6 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -130,9 +131,19 @@ public class PaymentService {
                 canonicalInputValues,
                 request.agentId()
         );
-        PreparedPayment prepared = inTransaction(
-                () -> preparePayment(idempotencyKey, canonicalRequest, email)
-        );
+        PreparedPayment prepared;
+        try {
+            prepared = inTransaction(
+                    () -> preparePayment(idempotencyKey, canonicalRequest, email)
+            );
+        } catch (DataIntegrityViolationException ex) {
+            Optional<Payment> existing =
+                    paymentRepository.findByIdempotencyKeyAndCustomerEmail(idempotencyKey, email);
+            if (existing.isPresent()) {
+                return new PaymentCreationResult(PaymentResponse.from(existing.get()), false);
+            }
+            throw ex;
+        }
         if (prepared.rejection() != null) {
             throw prepared.rejection();
         }
@@ -180,6 +191,21 @@ public class PaymentService {
 
         BillerService service = billerServiceRepository.findById(request.serviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
+        if (!Boolean.TRUE.equals(service.getIsActive())
+                || service.getBiller() == null
+                || !Boolean.TRUE.equals(service.getBiller().getIsActive())) {
+            throw new IllegalArgumentException("Biller or service is not active");
+        }
+        if (service.getMinAmount() != null
+                && request.billAmount().compareTo(service.getMinAmount()) < 0) {
+            throw new IllegalArgumentException(
+                    "Bill amount is below the service minimum of " + service.getMinAmount());
+        }
+        if (service.getMaxAmount() != null
+                && request.billAmount().compareTo(service.getMaxAmount()) > 0) {
+            throw new IllegalArgumentException(
+                    "Bill amount exceeds the service maximum of " + service.getMaxAmount());
+        }
         String customerReference = getRequiredCustomerReference(service, request.inputValues());
         billerGateway.validateConfiguration(service.getBiller().getCode());
 
@@ -338,8 +364,12 @@ public class PaymentService {
             recordCompletedOutboxEvent(payment);
 
         } else if (response != null && "FAILED".equals(response.status())) {
+            String failureReason = (response.message() != null && !response.message().isBlank())
+                    ? response.message()
+                    : "BILLER_REFUSED";
             PaymentStateFactory.from(payment.getStatus()).fail(payment);
             payment.setFailureCode("BILLER_REFUSED");
+            payment.setFailureMessage(failureReason);
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
@@ -352,6 +382,10 @@ public class PaymentService {
             paymentRepository.save(payment);
             recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
             recordFailedOutboxEvent(payment, "BILLER_REFUSED");
+
+        } else if (response != null && "ACCEPTED".equals(response.status())) {
+            payment.setUpdatedAt(Instant.now());
+            paymentRepository.save(payment);
 
         } else {
             PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);

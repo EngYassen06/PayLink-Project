@@ -21,7 +21,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
         FROM payment
         WHERE customer_id = :customerId
           AND created_at >= :startOfDay
-          AND status NOT IN ('REJECTED', 'FAILED', 'REFUNDED')
+          AND status NOT IN ('Initiated', 'Rejected', 'Failed', 'Refunded')
         """, nativeQuery = true)
     BigDecimal sumDailyPayments(@Param("customerId") Integer customerId, @Param("startOfDay") LocalDateTime startOfDay);
     @Query("SELECT COUNT(p) FROM Payment p WHERE p.customer.userId = :customerId AND p.createdAt >= :createdAt")

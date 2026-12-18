@@ -118,7 +118,7 @@ class TopUpNetPaymentRoundTripIntegrationTest {
                 user.getEmail()
         );
 
-        assertEquals("Unknown", created.status());
+        assertEquals("SentToBiller", created.status());
         assertEquals(API_SECRET, providerApiKey.get());
         assertEquals("01012345678",
                 providerRequest.get().split("\"phoneNumber\":\"")[1].split("\"")[0]);
