@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
-class WalletConcurrencyIT {
+class WalletConcurrencyIntegrationTest {
 
     @Autowired
     private AuthService authService;

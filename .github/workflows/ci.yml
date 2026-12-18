@@ -98,3 +98,33 @@ jobs:
       - name: Build Docker Image
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: docker build -t paylink-app:ci .
+
+  deploy-local:
+    needs: [ test-mock-billers, build-lint-test ]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy stack with Docker Compose
+        shell: powershell
+        run: docker compose up -d --build
+
+      - name: Health check (/actuator/health)
+        shell: powershell
+        run: |
+          $healthy = $false
+          for ($i = 0; $i -lt 24; $i++) {
+            $resp = curl.exe -s http://localhost:8085/actuator/health
+            if ($LASTEXITCODE -eq 0 -and $resp -match '"status"\s*:\s*"UP"') {
+              Write-Host "Health check passed: $resp"
+              $healthy = $true
+              break
+            }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $healthy) {
+            docker compose logs --tail=80 app
+            exit 1
+          }

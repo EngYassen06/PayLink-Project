@@ -25,4 +25,18 @@ public interface ReconciliationPaymentRepository extends JpaRepository<Payment, 
             @Param("startOfDay") Instant startOfDay,
             @Param("endOfDay") Instant endOfDay
     );
+
+    @Query("""
+            SELECT p FROM Payment p
+            WHERE p.service.biller.id = :billerId
+              AND p.status = 'Unknown'
+              AND p.nextActionAt IS NULL
+              AND p.createdAt >= :startOfDay
+              AND p.createdAt < :endOfDay
+            """)
+    List<Payment> findUnknownReadyForReconciliationBetween(
+            @Param("billerId") Integer billerId,
+            @Param("startOfDay") Instant startOfDay,
+            @Param("endOfDay") Instant endOfDay
+    );
 }

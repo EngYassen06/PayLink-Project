@@ -50,8 +50,7 @@ services:
       build: ./mocks/toUpNet
       container_name: paylink-topupnet
       environment:
-        ELECTROCO_API_SECRET: ${ELECTROCO_API_SECRET:?must be set}
-      TOPUPNET_API_SECRET: ${TOPUPNET_API_SECRET:?must be set}
+        TOPUPNET_API_SECRET: ${TOPUPNET_API_SECRET:?must be set}
         TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?must be set}
         TOPUPNET_CALLBACK_URL: ${TOPUPNET_CALLBACK_URL:-http://app:8080/api/callbacks/topupnet}
       networks:
@@ -60,6 +59,7 @@ services:
   app:
     build: .
     container_name: paylink-app
+    restart: unless-stopped
     ports:
       - "8085:8080"
     environment:
@@ -85,6 +85,12 @@ services:
         condition: service_started
       topupnet:
         condition: service_started
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
     networks:
       - paylink-net
 

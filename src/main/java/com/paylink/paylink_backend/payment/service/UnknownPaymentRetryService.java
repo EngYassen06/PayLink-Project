@@ -82,39 +82,29 @@ public class UnknownPaymentRetryService {
         }
 
         if (response != null && "SUCCESS".equals(response.status())) {
-            PaymentStateFactory.from(payment.getStatus()).complete(payment);
-            payment.setBillerReference(response.billerReference());
-            payment.setNextActionAt(null);
-            payment.setUpdatedAt(Instant.now());
-            paymentRepository.save(payment);
-            recordStatusHistory(payment, fromStatus, "Completed", "BILLER_CONFIRMED", null);
-
-            walletService.captureHold(payment.getPaymentReference());
-            if (payment.getAgent() != null) {
-                agentCommissionCalculator.applyCommission(payment);
-                paymentRepository.save(payment);
-            }
-            recordCompletedOutboxEvent(payment);
-
+            completePayment(payment, fromStatus, response.billerReference(), "BILLER_CONFIRMED");
         } else if (response != null && "FAILED".equals(response.status())) {
-            PaymentStateFactory.from(payment.getStatus()).fail(payment);
-            payment.setFailureCode("BILLER_REFUSED");
-            payment.setNextActionAt(null);
-            payment.setUpdatedAt(Instant.now());
-            paymentRepository.save(payment);
-            recordStatusHistory(payment, fromStatus, "Failed", "BILLER_REFUSED", null);
-
-            walletService.releaseHold(payment.getPaymentReference());
-
-            PaymentStateFactory.from(payment.getStatus()).refund(payment);
-            payment.setUpdatedAt(Instant.now());
-            paymentRepository.save(payment);
-            recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
-            recordFailedOutboxEvent(payment, "BILLER_REFUSED");
-
+            failAndRefundPayment(payment, fromStatus, "BILLER_REFUSED", "BILLER_REFUSED");
         } else {
             handleStillUnknown(payment);
         }
+    }
+
+    @Transactional
+    public boolean resolveFromSettlement(Long id, boolean confirmed, String failureCode, String trigger) {
+        Payment payment = paymentRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
+
+        if (!"Unknown".equals(payment.getStatus())) {
+            return false;
+        }
+
+        if (confirmed) {
+            completePayment(payment, "Unknown", payment.getBillerReference(), trigger);
+        } else {
+            failAndRefundPayment(payment, "Unknown", failureCode, trigger);
+        }
+        return true;
     }
 
     private boolean matchesStoredPayment(
@@ -155,6 +145,51 @@ public class UnknownPaymentRetryService {
         handleStillUnknown(payment);
     }
 
+    private void completePayment(
+            Payment payment,
+            String fromStatus,
+            String billerReference,
+            String trigger
+    ) {
+        PaymentStateFactory.from(payment.getStatus()).complete(payment);
+        if (billerReference != null) {
+            payment.setBillerReference(billerReference);
+        }
+        payment.setNextActionAt(null);
+        payment.setUpdatedAt(Instant.now());
+        paymentRepository.save(payment);
+        recordStatusHistory(payment, fromStatus, "Completed", trigger, null);
+
+        walletService.captureHold(payment.getPaymentReference());
+        if (payment.getAgent() != null) {
+            agentCommissionCalculator.applyCommission(payment);
+            paymentRepository.save(payment);
+        }
+        recordCompletedOutboxEvent(payment);
+    }
+
+    private void failAndRefundPayment(
+            Payment payment,
+            String fromStatus,
+            String failureCode,
+            String trigger
+    ) {
+        PaymentStateFactory.from(payment.getStatus()).fail(payment);
+        payment.setFailureCode(failureCode);
+        payment.setNextActionAt(null);
+        payment.setUpdatedAt(Instant.now());
+        paymentRepository.save(payment);
+        recordStatusHistory(payment, fromStatus, "Failed", trigger, null);
+
+        walletService.releaseHold(payment.getPaymentReference());
+
+        PaymentStateFactory.from(payment.getStatus()).refund(payment);
+        payment.setUpdatedAt(Instant.now());
+        paymentRepository.save(payment);
+        recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
+        recordFailedOutboxEvent(payment, failureCode);
+    }
+
     private void handleStillUnknown(Payment payment) {
         if ("SentToBiller".equals(payment.getStatus())) {
             // Dispatch never produced verifiable evidence: the provider knows nothing about this
@@ -174,7 +209,11 @@ public class UnknownPaymentRetryService {
 
         if (nextRetryCount >= maxAttempts) {
             payment.setNextActionAt(null);
-            log.info("Payment {} reached max retry attempts ({}). Leaving for reconciliation.", payment.getId(), maxAttempts);
+            log.info(
+                    "Payment {} reached max retry attempts ({}). Leaving for reconciliation.",
+                    payment.getId(),
+                    maxAttempts
+            );
         } else {
             int deltaMinutes = calculateDeltaMinutes(offsets, nextRetryCount);
             payment.setNextActionAt(Instant.now().plus(deltaMinutes, ChronoUnit.MINUTES));
