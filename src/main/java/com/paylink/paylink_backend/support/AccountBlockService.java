@@ -2,8 +2,11 @@ package com.paylink.paylink_backend.support;
 
 import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.AccountBlock;
+import com.paylink.paylink_backend.common.entity.Role;
+import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.AccountBlockRepository;
 import com.paylink.paylink_backend.common.repository.UserRepository;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,13 +37,27 @@ public class AccountBlockService {
             Instant blockedUntil) {
 
         // Check that the target user exists.
-        if (userId == null || !userRepository.existsById(userId)) {
+        User targetUser = userId == null
+                ? null
+                : userRepository.findById(userId).orElse(null);
+        if (targetUser == null) {
             throw new IllegalArgumentException("User not found");
         }
 
         // Check that the acting employee exists.
-        if (actorId == null || !userRepository.existsById(actorId)) {
+        User actor = actorId == null
+                ? null
+                : userRepository.findById(actorId).orElse(null);
+        if (actor == null) {
             throw new IllegalArgumentException("Actor not found");
+        }
+
+        if (userId.equals(actorId)) {
+            throw new IllegalArgumentException("Cannot block your own account");
+        }
+
+        if (actor.getRole() == Role.SUPPORT && targetUser.getRole() == Role.ADMIN) {
+            throw new AccessDeniedException("Support users cannot block admin accounts");
         }
 
         // A reason is required.
@@ -96,10 +113,6 @@ public class AccountBlockService {
         // Check that the acting employee exists.
         if (actorId == null || !userRepository.existsById(actorId)) {
             throw new IllegalArgumentException("Actor not found");
-        }
-
-        if (userId.equals(actorId)) {
-            throw new IllegalArgumentException("Cannot block your own account");
         }
 
         Instant now = Instant.now();

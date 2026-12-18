@@ -63,6 +63,15 @@ class ReconciliationControllerTest {
     }
 
     @Test
+    void getReports_asSupport_returns200Ok() throws Exception {
+        when(reconciliationService.getReports(null, null)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/reconciliation/reports")
+                        .with(user("support@paylink.com").roles("SUPPORT")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void runReconciliation_asAdmin_returns201Created() throws Exception {
         RunReconciliationRequest request = new RunReconciliationRequest(
                 1,
