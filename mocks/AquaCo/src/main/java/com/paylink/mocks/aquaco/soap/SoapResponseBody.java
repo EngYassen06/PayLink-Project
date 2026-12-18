@@ -110,6 +110,7 @@ public class SoapResponseBody {
             String billId,
             String status,
             BigDecimal amount,
+            String currency,
             String paidAt
     ) {}
 

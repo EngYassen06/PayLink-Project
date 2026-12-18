@@ -47,33 +47,36 @@ Balances are never overwritten. Every balance change is a ledger entry, and the 
 
 ## Getting started
 
-Requirements: Docker and Docker Compose.
+Requirements: Docker and Docker Compose. Before starting the shared Compose deployment, configure installation-specific credentials in a local `.env` file:
 
 ```bash
 git clone https://github.com/EngYassen06/PayLink-Project.git
 cd PayLink-Project
+cp .env.example .env
+# Replace every placeholder in .env with installation-specific credentials.
 docker compose up --build
 ```
 
-This starts MySQL and the application. Flyway creates the schema on first start.
+This starts MySQL, RabbitMQ, PayLink, and the three mock billers. Flyway creates the schema on first start. TopUpNet is reachable by the application on the internal Docker network only; it does not publish port 9003 to the host.
 
 | What | URL |
 |------|-----|
 | Health check | http://localhost:8085/health or http://localhost:8085/actuator/health |
 | Swagger UI | http://localhost:8085/swagger-ui.html |
-| MySQL | localhost:3306, database `paylink` |
 
-The app listens on port 8080 inside the container and is published on 8085.
+Only the PayLink application is published to the host (port 8085). MySQL, RabbitMQ, and all mock billers are reachable only within the internal Docker network; their database, management, simulator, and admin ports are not published.
+
+The `.env.example` file lists required Compose variables for MySQL, RabbitMQ, TopUpNet, and the JWT signing key. Compose refuses to start when any required secret is missing; generate unique values for each installation and do not commit `.env`. TopUpNet initiation requests use the `X-API-Key` header. The simulator sends callbacks only to its configured `TOPUPNET_CALLBACK_URL` (default `http://app:8080/api/callbacks/topupnet`) and signs each exact JSON body with HMAC-SHA256 in `X-Callback-Signature`. The `TOPUPNET_API_SECRET` and `TOPUPNET_CALLBACK_SECRET` values must match the corresponding PayLink configuration.
 
 ### Run without Docker
 
-Start a MySQL 8 instance with the `paylink` database, then:
+Start MySQL 8 with the `paylink` database and RabbitMQ before launching locally. The app connects to both on localhost by default; without RabbitMQ, `/actuator/health` can return `503` because the RabbitMQ health indicator reports the broker as unavailable. Docker Compose starts both dependencies with the app.
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Defaults are in `src/main/resources/application.properties`. Override them with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `JWT_SECRET` and `JWT_EXPIRATION_MS`. The credentials in `docker-compose.yml` and the default JWT secret are for local development only.
+Defaults are in `src/main/resources/application.properties`. Override them with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `JWT_SECRET` and `JWT_EXPIRATION_MS`. For local runs with TopUpNet enabled, configure matching `TOPUPNET_API_SECRET` and `TOPUPNET_CALLBACK_SECRET` values for PayLink and the simulator.
 
 MySQL needs `log_bin_trust_function_creators=1` because the migrations create triggers. Docker Compose and CI already set it.
 

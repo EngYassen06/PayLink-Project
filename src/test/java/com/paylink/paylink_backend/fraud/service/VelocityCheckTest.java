@@ -11,7 +11,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -41,7 +41,7 @@ class VelocityCheckTest {
                 .thenReturn(Optional.of(config("velocity.window_seconds", "60")));
         when(systemConfigRepository.findById("velocity.max_payments"))
                 .thenReturn(Optional.of(config("velocity.max_payments", "3")));
-        when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(LocalDateTime.class)))
+        when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(Instant.class)))
                 .thenReturn(2L);
 
         assertTrue(velocityCheck.handle(1, new BigDecimal("100")));
@@ -56,7 +56,7 @@ class VelocityCheckTest {
                 .thenReturn(Optional.of(config("velocity.max_payments", "3")));
         when(systemConfigRepository.findById("velocity.block_minutes"))
                 .thenReturn(Optional.of(config("velocity.block_minutes", "10")));
-        when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(LocalDateTime.class)))
+        when(paymentRepository.countByCustomerIdAndCreatedAtGreaterThanEqual(eq(1), any(Instant.class)))
                 .thenReturn(3L);
 
         assertThrows(FraudCheckException.class,

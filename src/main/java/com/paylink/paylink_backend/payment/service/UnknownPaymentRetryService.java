@@ -2,16 +2,18 @@ package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.OutboxEvent;
 import com.paylink.paylink_backend.common.entity.Payment;
+import com.paylink.paylink_backend.common.entity.PaymentInputValue;
 import com.paylink.paylink_backend.common.entity.PaymentStatusHistory;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.event.PaymentCompletedEvent;
 import com.paylink.paylink_backend.common.event.PaymentFailedEvent;
 import com.paylink.paylink_backend.common.exception.ResourceNotFoundException;
 import com.paylink.paylink_backend.fraud.repository.SystemConfigRepository;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
 import com.paylink.paylink_backend.payment.repository.BillerQueryInfo;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
+import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
 import com.paylink.paylink_backend.payment.state.PaymentStateFactory;
@@ -30,6 +32,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -41,13 +44,14 @@ public class UnknownPaymentRetryService {
 
     private final BillerGateway billerGateway;
     private final PaymentRepository paymentRepository;
+    private final PaymentInputValueRepository paymentInputValueRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final SystemConfigRepository systemConfigRepository;
     private final WalletService walletService;
     private final ObjectMapper objectMapper;
 
-    public BillerPayResponse queryBiller(Long id) {
+    public BillerAdapter.BillerPayResponse queryBiller(Long id) {
         BillerQueryInfo info = paymentRepository.findQueryInfo(id).orElse(null);
         if (info == null) {
             return null;
@@ -62,11 +66,19 @@ public class UnknownPaymentRetryService {
     }
 
     @Transactional
-    public void applyResult(Long id, BillerPayResponse response) {
+    public void applyResult(Long id, BillerAdapter.BillerPayResponse response) {
         Payment payment = paymentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + id));
 
-        if (!"Unknown".equals(payment.getStatus())) {
+        String fromStatus = payment.getStatus();
+        if (!"Unknown".equals(fromStatus) && !"SentToBiller".equals(fromStatus)) {
+            return;
+        }
+
+        if (response != null
+                && ("SUCCESS".equals(response.status()) || "FAILED".equals(response.status()))
+                && !matchesStoredPayment(payment, response)) {
+            handleStillUnknown(payment);
             return;
         }
 
@@ -76,7 +88,7 @@ public class UnknownPaymentRetryService {
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "Unknown", "Completed", "BILLER_CONFIRMED", null);
+            recordStatusHistory(payment, fromStatus, "Completed", "BILLER_CONFIRMED", null);
 
             walletService.captureHold(payment.getPaymentReference());
             if (payment.getAgent() != null) {
@@ -97,7 +109,7 @@ public class UnknownPaymentRetryService {
             payment.setNextActionAt(null);
             payment.setUpdatedAt(Instant.now());
             paymentRepository.save(payment);
-            recordStatusHistory(payment, "Unknown", "Failed", "BILLER_REFUSED", null);
+            recordStatusHistory(payment, fromStatus, "Failed", "BILLER_REFUSED", null);
 
             walletService.releaseHold(payment.getPaymentReference());
 
@@ -112,16 +124,54 @@ public class UnknownPaymentRetryService {
         }
     }
 
+    private boolean matchesStoredPayment(
+            Payment payment,
+            BillerAdapter.BillerPayResponse response
+    ) {
+        String fieldKey = switch (payment.getService().getBiller().getCode().toUpperCase(Locale.ROOT)) {
+            case "ELECTROCO" -> "meter_number";
+            case "AQUACO" -> "billId";
+            case "TOPUPNET" -> "phone_number";
+            default -> null;
+        };
+        PaymentInputValue inputValue = fieldKey == null
+                ? null
+                : paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
+                        payment.getId(), fieldKey
+                ).orElse(null);
+        return inputValue != null
+                && response.billerReference() != null
+                && response.billerReference().equals(payment.getPaymentReference())
+                && response.amount() != null
+                && response.amount().compareTo(payment.getBillAmount()) == 0
+                && response.currency() != null
+                && payment.getWallet() != null
+                && response.currency().equals(payment.getWallet().getCurrency())
+                && response.customerReference() != null
+                && response.customerReference().equals(inputValue.getValue());
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailedAttempt(Long id) {
         Payment payment = paymentRepository.findByIdForUpdate(id).orElse(null);
-        if (payment == null || !"Unknown".equals(payment.getStatus())) {
+        if (payment == null
+                || (!"Unknown".equals(payment.getStatus())
+                && !"SentToBiller".equals(payment.getStatus()))) {
             return;
         }
         handleStillUnknown(payment);
     }
 
     private void handleStillUnknown(Payment payment) {
+        if ("SentToBiller".equals(payment.getStatus())) {
+            // Dispatch never produced verifiable evidence: the provider knows nothing about this
+            // reference, or the dispatch crashed before or during the call. Record the honest
+            // status so the normal retry ladder and reconciliation see it as Unknown.
+            PaymentStateFactory.from(payment.getStatus()).markUnknown(payment);
+            recordStatusHistory(payment, "SentToBiller", "Unknown",
+                    "DISPATCH_RECOVERY_UNVERIFIED", null);
+        }
+
         int maxAttempts = getIntConfig("retry.unknown.max_attempts", DEFAULT_MAX_ATTEMPTS);
         List<Integer> offsets = getOffsetsConfig("retry.unknown.offsets_minutes", DEFAULT_OFFSETS_MINUTES);
 

@@ -27,6 +27,10 @@ public class PaymentInputValue {
     @JoinColumn(name = "field_id", nullable = false)
     private ServiceInputField serviceInputField;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "service_id", nullable = false)
+    private BillerService service;
+
     @Size(max = 255)
     @NotNull
     @Column(name = "value", nullable = false)

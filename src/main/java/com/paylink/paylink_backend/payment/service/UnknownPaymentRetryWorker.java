@@ -1,7 +1,7 @@
 package com.paylink.paylink_backend.payment.service;
 
 import com.paylink.paylink_backend.common.entity.Payment;
-import com.paylink.paylink_backend.integration.BillerPayResponse;
+import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,14 +22,15 @@ public class UnknownPaymentRetryWorker {
     @Scheduled(fixedDelayString = "${payment.retry.poll-ms:30000}")
     public void retryUnknownPayments() {
         List<Payment> duePayments = paymentRepository
-                .findByStatusAndNextActionAtLessThanEqual("Unknown", Instant.now());
+                .findByStatusInAndNextActionAtLessThanEqual(
+                        List.of("Unknown", "SentToBiller"), Instant.now());
 
         for (Payment payment : duePayments) {
             try {
-                BillerPayResponse response = unknownPaymentRetryService.queryBiller(payment.getId());
+                BillerAdapter.BillerPayResponse response = unknownPaymentRetryService.queryBiller(payment.getId());
                 unknownPaymentRetryService.applyResult(payment.getId(), response);
             } catch (Exception e) {
-                log.error("Failed to retry Unknown payment {}", payment.getId(), e);
+                log.error("Failed to reconcile payment {} in status {}", payment.getId(), payment.getStatus(), e);
                 try {
                     unknownPaymentRetryService.recordFailedAttempt(payment.getId());
                 } catch (Exception recordEx) {
