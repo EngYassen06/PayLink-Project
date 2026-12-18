@@ -1,14 +1,15 @@
 package com.paylink.paylink_backend.payment.controller;
 
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
-import com.paylink.paylink_backend.payment.service.PaymentService;
+import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackResponse;
+import com.paylink.paylink_backend.payment.service.TopUpNetCallbackService;
 import jakarta.validation.Validator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.core.JacksonException;
@@ -20,29 +21,30 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+
 @RestController
 @RequestMapping("/api/callbacks")
 public class TopUpNetCallbackController {
 
-    private final PaymentService paymentService;
+    private final TopUpNetCallbackService callbackService;
     private final ObjectMapper objectMapper;
     private final Validator validator;
     private final String callbackSecret;
 
     public TopUpNetCallbackController(
-            PaymentService paymentService,
+            TopUpNetCallbackService callbackService,
             ObjectMapper objectMapper,
             Validator validator,
             @Value("${biller.topupnet.callback-secret:}") String callbackSecret
     ) {
-        this.paymentService = paymentService;
+        this.callbackService = callbackService;
         this.objectMapper = objectMapper;
         this.validator = validator;
         this.callbackSecret = callbackSecret;
     }
 
     @PostMapping("/topupnet")
-    public ResponseEntity<Void> receiveCallback(
+    public ResponseEntity<TopUpNetCallbackResponse> receiveCallback(
             @RequestHeader(value = "X-Callback-Signature", required = false) String signature,
             @RequestBody byte[] body
     ) {
@@ -60,8 +62,7 @@ public class TopUpNetCallbackController {
             return ResponseEntity.badRequest().build();
         }
 
-        paymentService.processTopUpNetCallback(callback);
-        return ResponseEntity.ok().build();
+        return ResponseEntity.ok(callbackService.handleCallback(callback));
     }
 
     private boolean isValidSignature(String signature, byte[] body) {

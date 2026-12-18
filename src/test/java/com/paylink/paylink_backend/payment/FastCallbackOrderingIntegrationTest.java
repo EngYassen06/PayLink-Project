@@ -15,6 +15,7 @@ import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.service.PaymentService;
+import com.paylink.paylink_backend.payment.service.TopUpNetCallbackService;
 import com.paylink.paylink_backend.wallet.TopUpRequest;
 import com.paylink.paylink_backend.wallet.WalletService;
 import com.paylink.paylink_backend.wallet.WalletSummaryResponse;
@@ -48,6 +49,8 @@ class FastCallbackOrderingIntegrationTest {
     private WalletService walletService;
     @Autowired
     private PaymentService paymentService;
+    @Autowired
+    private TopUpNetCallbackService topUpNetCallbackService;
     @Autowired
     private PaymentRepository paymentRepository;
     @Autowired
@@ -90,7 +93,7 @@ class FastCallbackOrderingIntegrationTest {
         when(billerGateway.pay(any())).thenAnswer(invocation -> {
             BillerAdapter.BillerPayRequest request = invocation.getArgument(0);
             // The provider's signed callback arrives while the submit is still in flight.
-            paymentService.processTopUpNetCallback(new TopUpNetCallbackRequest(
+            topUpNetCallbackService.handleCallback(new TopUpNetCallbackRequest(
                     request.paymentReference(),
                     "01012345678",
                     "VODAFONE",
@@ -98,7 +101,9 @@ class FastCallbackOrderingIntegrationTest {
                     "EGP",
                     "success",
                     null,
-                    Instant.now()
+                    Instant.now(),
+                    null,
+                    null
             ));
             return new BillerAdapter.BillerPayResponse(
                     "SUCCESS",

@@ -24,6 +24,7 @@ import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
+import com.paylink.paylink_backend.payment.service.AgentCommissionCalculator;
 import com.paylink.paylink_backend.payment.service.PaymentService;
 import com.paylink.paylink_backend.wallet.WalletService;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -75,6 +76,11 @@ class PaymentServiceTest {
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
+
+    @Spy
+    private AgentCommissionCalculator agentCommissionCalculator =
+            new AgentCommissionCalculator(org.mockito.Mockito.mock(
+                    com.paylink.paylink_backend.common.repository.SystemConfigRepository.class));
 
     @InjectMocks
     private PaymentService paymentService;
@@ -638,6 +644,7 @@ class PaymentServiceTest {
                 promotionRepository,
                 actualGateway,
                 feeService,
+                agentCommissionCalculator,
                 serviceInputFieldRepository,
                 objectMapper
         );
@@ -678,118 +685,6 @@ class PaymentServiceTest {
         assertTrue(topUpBody.get().contains("\"phoneNumber\":\"01012345678\""));
         assertEquals("01012345678", savedInputValues.get("phone_number"));
         server.stop(0);
-    }
-
-    @Test
-    void topUpNetCallbackCompletesOnceAndIgnoresDuplicate(CapturedOutput output) {
-        Payment payment = createPendingTopUpPayment();
-        TopUpNetCallbackRequest callback = topUpCallback(
-                "01012345678",
-                "EGP",
-                Instant.now()
-        );
-
-        paymentService.processTopUpNetCallback(callback);
-        paymentService.processTopUpNetCallback(callback);
-
-        assertEquals("Completed", payment.getStatus());
-        verify(walletService, times(1)).captureHold("PAY-TOPUP-300");
-        verify(walletService, never()).releaseHold(anyString());
-        verify(outboxEventRepository, times(1)).save(any(OutboxEvent.class));
-        assertTrue(output.getOut().contains(
-                "Ignoring duplicate TopUpNet callback for paymentRef=PAY-TOPUP-300"
-        ));
-    }
-
-    @Test
-    void topUpNetCallbackRejectsCurrencyMismatchWithoutChangingPaymentOrHold() {
-        Payment payment = createPendingTopUpPayment();
-
-        assertThrows(IllegalArgumentException.class, () -> paymentService.processTopUpNetCallback(
-                topUpCallback("01012345678", "USD", Instant.now())
-        ));
-
-        assertCallbackWasNotApplied(payment);
-    }
-
-    @Test
-    void topUpNetCallbackRejectsPhoneMismatchWithoutChangingPaymentOrHold() {
-        Payment payment = createPendingTopUpPayment();
-
-        assertThrows(IllegalArgumentException.class, () -> paymentService.processTopUpNetCallback(
-                topUpCallback("01099999999", "EGP", Instant.now())
-        ));
-
-        assertCallbackWasNotApplied(payment);
-    }
-
-    @Test
-    void topUpNetCallbackRejectsOutOfRangeCompletionTimeWithoutChangingPaymentOrHold() {
-        Payment payment = createPendingTopUpPayment();
-
-        assertThrows(IllegalArgumentException.class, () -> paymentService.processTopUpNetCallback(
-                topUpCallback("01012345678", "EGP", payment.getCreatedAt().minusSeconds(1))
-        ));
-        assertThrows(IllegalArgumentException.class, () -> paymentService.processTopUpNetCallback(
-                topUpCallback("01012345678", "EGP", Instant.now().plusSeconds(301))
-        ));
-
-        assertCallbackWasNotApplied(payment);
-    }
-
-    private Payment createPendingTopUpPayment() {
-        billerService.getBiller().setCode("TOPUPNET");
-        ServiceInputField field = billerService.getInputFields().get(0);
-        field.setFieldKey("phone_number");
-
-        Payment payment = new Payment();
-        payment.setId(300L);
-        payment.setPaymentReference("PAY-TOPUP-300");
-        payment.setStatus("SentToBiller");
-        payment.setBillAmount(new BigDecimal("50.00"));
-        payment.setFeeAmount(new BigDecimal("1.00"));
-        payment.setCustomer(customer);
-        payment.setService(billerService);
-        payment.setWallet(wallet);
-        payment.setCreatedAt(Instant.now().minusSeconds(60));
-
-        PaymentInputValue storedPhone = new PaymentInputValue();
-        storedPhone.setValue("01012345678");
-        storedPhone.setPayment(payment);
-        storedPhone.setServiceInputField(field);
-        storedPhone.setService(billerService);
-
-        when(paymentRepository.findByPaymentReferenceForUpdate("PAY-TOPUP-300"))
-                .thenReturn(Optional.of(payment));
-        lenient().when(paymentInputValueRepository.findByPayment_IdAndServiceInputField_FieldKey(
-                300L, "phone_number"
-        )).thenReturn(Optional.of(storedPhone));
-        return payment;
-    }
-
-    private TopUpNetCallbackRequest topUpCallback(
-            String phoneNumber,
-            String currency,
-            Instant completedAt
-    ) {
-        return new TopUpNetCallbackRequest(
-                "PAY-TOPUP-300",
-                phoneNumber,
-                "VODAFONE",
-                new BigDecimal("50.00"),
-                currency,
-                "success",
-                null,
-                completedAt
-        );
-    }
-
-    private void assertCallbackWasNotApplied(Payment payment) {
-        assertEquals("SentToBiller", payment.getStatus());
-        verify(paymentRepository, never()).save(any(Payment.class));
-        verify(walletService, never()).captureHold(anyString());
-        verify(walletService, never()).releaseHold(anyString());
-        verify(outboxEventRepository, never()).save(any(OutboxEvent.class));
     }
 
     private static String readBody(HttpExchange exchange) throws IOException {

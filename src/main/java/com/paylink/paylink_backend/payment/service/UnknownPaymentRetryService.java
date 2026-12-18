@@ -26,8 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
@@ -48,6 +46,7 @@ public class UnknownPaymentRetryService {
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final SystemConfigRepository systemConfigRepository;
+    private final AgentCommissionCalculator agentCommissionCalculator;
     private final WalletService walletService;
     private final ObjectMapper objectMapper;
 
@@ -92,13 +91,7 @@ public class UnknownPaymentRetryService {
 
             walletService.captureHold(payment.getPaymentReference());
             if (payment.getAgent() != null) {
-                BigDecimal commissionRate = new BigDecimal("0.40");
-                BigDecimal commissionAmount = payment.getFeeAmount()
-                        .multiply(commissionRate)
-                        .setScale(4, RoundingMode.HALF_UP);
-
-                payment.setCommissionRate(commissionRate);
-                payment.setCommissionAmount(commissionAmount);
+                agentCommissionCalculator.applyCommission(payment);
                 paymentRepository.save(payment);
             }
             recordCompletedOutboxEvent(payment);

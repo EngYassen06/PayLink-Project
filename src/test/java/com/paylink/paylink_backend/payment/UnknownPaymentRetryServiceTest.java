@@ -20,6 +20,7 @@ import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentStatusHistoryRepository;
+import com.paylink.paylink_backend.payment.service.AgentCommissionCalculator;
 import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
 import com.paylink.paylink_backend.wallet.WalletService;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,6 +77,7 @@ class UnknownPaymentRetryServiceTest {
                 paymentStatusHistoryRepository,
                 outboxEventRepository,
                 systemConfigRepository,
+                new AgentCommissionCalculator(systemConfigRepository),
                 walletService,
                 objectMapper
         );
@@ -261,6 +263,7 @@ class UnknownPaymentRetryServiceTest {
                 paymentStatusHistoryRepository,
                 outboxEventRepository,
                 systemConfigRepository,
+                new AgentCommissionCalculator(systemConfigRepository),
                 walletService,
                 objectMapper
         );

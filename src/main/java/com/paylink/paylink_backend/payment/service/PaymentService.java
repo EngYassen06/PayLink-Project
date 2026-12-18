@@ -19,7 +19,6 @@ import com.paylink.paylink_backend.payment.dtos.PaymentLookupResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.dtos.PaymentStatusHistoryResponse;
-import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
 import com.paylink.paylink_backend.payment.repository.OutboxEventRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;
 import com.paylink.paylink_backend.payment.repository.PaymentRepository;
@@ -72,6 +71,7 @@ public class PaymentService {
     private final PromotionRepository promotionRepository;
     private final BillerGateway billerGateway;
     private final FeeService feeService;
+    private final AgentCommissionCalculator agentCommissionCalculator;
     private final ServiceInputFieldRepository serviceInputFieldRepository;
     private final ObjectMapper objectMapper;
     private TransactionTemplate transactionTemplate;
@@ -332,15 +332,7 @@ public class PaymentService {
             walletService.captureHold(payment.getPaymentReference());
 
             if (payment.getAgent() != null) {
-                BigDecimal commissionRate = new BigDecimal("0.40");
-
-                BigDecimal commissionAmount = payment.getFeeAmount()
-                        .multiply(commissionRate)
-                        .setScale(4, RoundingMode.HALF_UP);
-
-                payment.setCommissionRate(commissionRate);
-                payment.setCommissionAmount(commissionAmount);
-
+                agentCommissionCalculator.applyCommission(payment);
                 paymentRepository.save(payment);
             }
             recordCompletedOutboxEvent(payment);
@@ -428,90 +420,6 @@ public class PaymentService {
         inputValues.forEach((fieldId, value) ->
                 canonicalValues.put(fieldId, value == null ? null : value.trim()));
         return canonicalValues;
-    }
-
-    @Transactional
-    public void processTopUpNetCallback(TopUpNetCallbackRequest callback) {
-        if (!"success".equals(callback.status()) && !"failed".equals(callback.status())) {
-            throw new IllegalArgumentException("Callback status must be success or failed");
-        }
-
-        Payment payment = paymentRepository
-                .findByPaymentReferenceForUpdate(callback.paymentRef())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Payment not found for reference: " + callback.paymentRef()));
-        if (!payment.getPaymentReference().equals(callback.paymentRef())) {
-            throw new IllegalArgumentException("Callback payment reference does not match payment");
-        }
-        if (!"TOPUPNET".equalsIgnoreCase(payment.getService().getBiller().getCode())) {
-            throw new IllegalArgumentException("Callback payment is not for TopUpNet");
-        }
-        if (callback.amount().compareTo(payment.getBillAmount()) != 0) {
-            throw new IllegalArgumentException("Callback amount does not match payment amount");
-        }
-        if (!payment.getWallet().getCurrency().equals(callback.currency())) {
-            throw new IllegalArgumentException("Callback currency does not match payment currency");
-        }
-
-        String storedPhoneNumber = paymentInputValueRepository
-                .findByPayment_IdAndServiceInputField_FieldKey(payment.getId(), "phone_number")
-                .map(PaymentInputValue::getValue)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Stored TopUpNet phone number was not found for payment"));
-        if (!storedPhoneNumber.equals(callback.phoneNumber())) {
-            throw new IllegalArgumentException("Callback phone number does not match payment");
-        }
-
-        Instant completedAt = callback.completedAt();
-        if (completedAt == null
-                || completedAt.isBefore(payment.getCreatedAt())
-                || completedAt.isAfter(Instant.now().plusSeconds(300))) {
-            throw new IllegalArgumentException(
-                    "Callback completion time is outside the permitted range");
-        }
-
-        String currentStatus = payment.getStatus();
-        if (!"SentToBiller".equals(currentStatus) && !"Unknown".equals(currentStatus)) {
-            log.info("Ignoring duplicate TopUpNet callback for paymentRef={} status={}",
-                    callback.paymentRef(), currentStatus);
-            return;
-        }
-
-        payment.setBillerReference(callback.paymentRef());
-        payment.setUpdatedAt(Instant.now());
-        if ("success".equals(callback.status())) {
-            PaymentStateFactory.from(currentStatus).complete(payment);
-            payment.setNextActionAt(null);
-            paymentRepository.save(payment);
-            recordStatusHistory(payment, currentStatus, "Completed", "TOPUPNET_CALLBACK_SUCCESS", null);
-            walletService.captureHold(payment.getPaymentReference());
-
-            if (payment.getAgent() != null) {
-                BigDecimal commissionRate = new BigDecimal("0.40");
-                BigDecimal commissionAmount = payment.getFeeAmount()
-                        .multiply(commissionRate)
-                        .setScale(4, RoundingMode.HALF_UP);
-                payment.setCommissionRate(commissionRate);
-                payment.setCommissionAmount(commissionAmount);
-                paymentRepository.save(payment);
-            }
-            recordCompletedOutboxEvent(payment);
-            return;
-        }
-
-        PaymentStateFactory.from(currentStatus).fail(payment);
-        payment.setFailureCode("BILLER_REFUSED");
-        payment.setFailureMessage(callback.failureReason());
-        payment.setNextActionAt(null);
-        paymentRepository.save(payment);
-        recordStatusHistory(payment, currentStatus, "Failed", "TOPUPNET_CALLBACK_FAILED", null);
-        walletService.releaseHold(payment.getPaymentReference());
-
-        PaymentStateFactory.from(payment.getStatus()).refund(payment);
-        payment.setUpdatedAt(Instant.now());
-        paymentRepository.save(payment);
-        recordStatusHistory(payment, "Failed", "Refunded", "HOLD_RELEASED", null);
-        recordFailedOutboxEvent(payment, "BILLER_REFUSED");
     }
 
     private void recordStatusHistory(

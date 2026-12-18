@@ -3,7 +3,8 @@ package com.paylink.paylink_backend.payment;
 import com.paylink.paylink_backend.auth.JwtService;
 import com.paylink.paylink_backend.payment.controller.TopUpNetCallbackController;
 import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackRequest;
-import com.paylink.paylink_backend.payment.service.PaymentService;
+import com.paylink.paylink_backend.payment.dtos.TopUpNetCallbackResponse;
+import com.paylink.paylink_backend.payment.service.TopUpNetCallbackService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -20,7 +21,9 @@ import java.util.HexFormat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
@@ -41,7 +44,7 @@ class TopUpNetCallbackControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private PaymentService paymentService;
+    private TopUpNetCallbackService callbackService;
 
     @MockitoBean
     private JwtService jwtService;
@@ -53,7 +56,7 @@ class TopUpNetCallbackControllerTest {
                         .content(CALLBACK_BODY))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(paymentService);
+        verifyNoInteractions(callbackService);
     }
 
     @Test
@@ -64,20 +67,26 @@ class TopUpNetCallbackControllerTest {
                         .content(CALLBACK_BODY))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(paymentService);
+        verifyNoInteractions(callbackService);
     }
 
     @Test
     void validSignatureProcessesCallback() throws Exception {
         byte[] body = CALLBACK_BODY.getBytes(StandardCharsets.UTF_8);
+        when(callbackService.handleCallback(any(TopUpNetCallbackRequest.class)))
+                .thenReturn(new TopUpNetCallbackResponse(
+                        "PAY-TOPUP-1", "Completed", false, "Callback processed"));
 
         mockMvc.perform(post("/api/callbacks/topupnet")
                         .header("X-Callback-Signature", sign(body))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentReference").value("PAY-TOPUP-1"))
+                .andExpect(jsonPath("$.status").value("Completed"))
+                .andExpect(jsonPath("$.duplicate").value(false));
 
-        verify(paymentService).processTopUpNetCallback(any(TopUpNetCallbackRequest.class));
+        verify(callbackService).handleCallback(any(TopUpNetCallbackRequest.class));
     }
 
     private String sign(byte[] body) throws Exception {
