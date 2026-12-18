@@ -1,4 +1,4 @@
-package com.paylink.paylink_backend.fraud.service;
+package com.paylink.paylink_backend.fraud;
 
 import com.paylink.paylink_backend.common.entity.AccountBlock;
 import com.paylink.paylink_backend.common.repository.AccountBlockRepository;

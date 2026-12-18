@@ -7,7 +7,7 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
-import com.paylink.paylink_backend.fraud.service.FraudService;
+import com.paylink.paylink_backend.fraud.FraudService;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
 import com.paylink.paylink_backend.payment.dtos.PaymentResponse;
 import com.paylink.paylink_backend.payment.repository.PaymentInputValueRepository;

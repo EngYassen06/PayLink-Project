@@ -7,7 +7,7 @@ import com.paylink.paylink_backend.common.entity.Payment;
 import com.paylink.paylink_backend.common.entity.TopUpMethod;
 import com.paylink.paylink_backend.common.entity.User;
 import com.paylink.paylink_backend.common.repository.UserRepository;
-import com.paylink.paylink_backend.fraud.service.FraudService;
+import com.paylink.paylink_backend.fraud.FraudService;
 import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.payment.dtos.PaymentRequest;
@@ -39,7 +39,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(properties = "payment.retry.poll-ms=3600000")
+@SpringBootTest(properties = {
+        "payment.retry.poll-ms=3600000",
+        "payment.retry.initial-delay-ms=3600000"
+})
 class UnknownPaymentRetryIntegrationTest {
 
     @Autowired
