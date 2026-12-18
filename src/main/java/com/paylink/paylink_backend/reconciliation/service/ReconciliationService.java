@@ -12,6 +12,7 @@ import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.ReconciliationDifferenceRepository;
 import com.paylink.paylink_backend.common.repository.SettlementFileRepository;
 import com.paylink.paylink_backend.common.repository.SettlementRecordRepository;
+import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
 import com.paylink.paylink_backend.reconciliation.dtos.ReconciliationDifferenceDto;
 import com.paylink.paylink_backend.reconciliation.dtos.ReconciliationReportResponse;
 import com.paylink.paylink_backend.reconciliation.dtos.RunReconciliationRequest;
@@ -41,6 +42,7 @@ public class ReconciliationService {
     private final ReconciliationDifferenceRepository differenceRepository;
     private final ReconciliationPaymentRepository paymentRepository;
     private final AuditService auditService;
+    private final UnknownPaymentRetryService unknownPaymentRetryService;
 
     @Transactional
     public ReconciliationReportResponse runReconciliation(RunReconciliationRequest request, Long actorUserId) {
@@ -107,6 +109,7 @@ public class ReconciliationService {
             Payment payment = paymentOpt.get();
             boolean isDuplicateLineInFile = !seenReferencesInFile.add(payment.getPaymentReference());
             boolean hasDiscrepancy = false;
+            boolean amountMatches = item.reportedAmount().compareTo(payment.getBillAmount()) == 0;
 
             if (isDuplicateLineInFile) {
                 hasDiscrepancy = true;
@@ -120,21 +123,7 @@ public class ReconciliationService {
                 )));
             }
 
-            if (!isStatusCompatible(payment.getStatus(), item.reportedStatus())) {
-                hasDiscrepancy = true;
-                differences.add(differenceRepository.save(buildDifference(
-                        savedFile,
-                        savedRecord,
-                        payment,
-                        ReconciliationDifference.TYPE_STATUS_MISMATCH,
-                        "Status mismatch for " + payment.getPaymentReference()
-                                + ": PayLink=" + payment.getStatus()
-                                + ", Settlement=" + item.reportedStatus().trim(),
-                        now
-                )));
-            }
-
-            if (item.reportedAmount().compareTo(payment.getBillAmount()) != 0) {
+            if (!amountMatches) {
                 hasDiscrepancy = true;
                 differences.add(differenceRepository.save(buildDifference(
                         savedFile,
@@ -144,6 +133,33 @@ public class ReconciliationService {
                         "Amount mismatch for " + payment.getPaymentReference()
                                 + ": PayLink=" + payment.getBillAmount()
                                 + ", Settlement=" + item.reportedAmount(),
+                        now
+                )));
+            }
+
+            boolean resolvedUnknown = false;
+            if (!isDuplicateLineInFile && amountMatches && "Unknown".equalsIgnoreCase(payment.getStatus())) {
+                if (isSettlementSuccess(item.reportedStatus())) {
+                    resolvedUnknown = unknownPaymentRetryService.resolveFromSettlement(
+                            payment.getId(), true, null, "SETTLEMENT_CONFIRMED"
+                    );
+                } else if (isSettlementFailure(item.reportedStatus())) {
+                    resolvedUnknown = unknownPaymentRetryService.resolveFromSettlement(
+                            payment.getId(), false, "SETTLEMENT_FAILED", "SETTLEMENT_REFUSED"
+                    );
+                }
+            }
+
+            if (!resolvedUnknown && !isStatusCompatible(payment.getStatus(), item.reportedStatus())) {
+                hasDiscrepancy = true;
+                differences.add(differenceRepository.save(buildDifference(
+                        savedFile,
+                        savedRecord,
+                        payment,
+                        ReconciliationDifference.TYPE_STATUS_MISMATCH,
+                        "Status mismatch for " + payment.getPaymentReference()
+                                + ": PayLink=" + payment.getStatus()
+                                + ", Settlement=" + item.reportedStatus().trim(),
                         now
                 )));
             }
@@ -170,6 +186,35 @@ public class ReconciliationService {
                         ReconciliationDifference.TYPE_MISSING_IN_SETTLEMENT,
                         "Completed PayLink payment " + payment.getPaymentReference()
                                 + " missing from settlement file " + normalizedFileName,
+                        now
+                )));
+            }
+        }
+
+        List<Payment> unknownInPaylink = paymentRepository.findUnknownReadyForReconciliationBetween(
+                biller.getId(),
+                startOfDay,
+                endOfDay
+        );
+
+        for (Payment payment : unknownInPaylink) {
+            if (!seenReferencesInFile.contains(payment.getPaymentReference())) {
+                boolean resolved = unknownPaymentRetryService.resolveFromSettlement(
+                        payment.getId(), false, "MISSING_IN_SETTLEMENT", "SETTLEMENT_MISSING"
+                );
+                String detail = resolved
+                        ? "Unknown PayLink payment " + payment.getPaymentReference()
+                        + " missing from settlement file " + normalizedFileName
+                        + "; marked Failed and refunded"
+                        : "Unknown PayLink payment " + payment.getPaymentReference()
+                        + " missing from settlement file " + normalizedFileName
+                        + "; status changed concurrently before update";
+                differences.add(differenceRepository.save(buildDifference(
+                        savedFile,
+                        null,
+                        payment,
+                        ReconciliationDifference.TYPE_MISSING_IN_SETTLEMENT,
+                        detail,
                         now
                 )));
             }
@@ -246,14 +291,23 @@ public class ReconciliationService {
         return reports;
     }
 
-    private boolean isStatusCompatible(String paylinkStatus, String reportedStatus) {
+    private boolean isSettlementSuccess(String reportedStatus) {
         String normalizedReported = reportedStatus.trim().toUpperCase();
-        boolean settlementReportsSuccess = "COMPLETED".equals(normalizedReported)
+        return "COMPLETED".equals(normalizedReported)
                 || "SUCCESS".equals(normalizedReported)
                 || "SETTLED".equals(normalizedReported);
-        boolean settlementReportsFailure = "FAILED".equals(normalizedReported)
+    }
+
+    private boolean isSettlementFailure(String reportedStatus) {
+        String normalizedReported = reportedStatus.trim().toUpperCase();
+        return "FAILED".equals(normalizedReported)
                 || "FAILURE".equals(normalizedReported)
                 || "REJECTED".equals(normalizedReported);
+    }
+
+    private boolean isStatusCompatible(String paylinkStatus, String reportedStatus) {
+        boolean settlementReportsSuccess = isSettlementSuccess(reportedStatus);
+        boolean settlementReportsFailure = isSettlementFailure(reportedStatus);
 
         if ("Completed".equalsIgnoreCase(paylinkStatus)) {
             return settlementReportsSuccess;

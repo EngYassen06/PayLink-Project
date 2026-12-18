@@ -3,18 +3,19 @@ package com.paylink.paylink_backend.reconciliation;
 import com.paylink.paylink_backend.audit.AuditService;
 import com.paylink.paylink_backend.common.entity.Biller;
 import com.paylink.paylink_backend.common.entity.Payment;
-import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
-import com.paylink.paylink_backend.common.repository.BillerRepository;
-import com.paylink.paylink_backend.reconciliation.dtos.ReconciliationReportResponse;
-import com.paylink.paylink_backend.reconciliation.dtos.RunReconciliationRequest;
-import com.paylink.paylink_backend.reconciliation.dtos.SettlementRecordItemRequest;
 import com.paylink.paylink_backend.common.entity.ReconciliationDifference;
 import com.paylink.paylink_backend.common.entity.SettlementFile;
 import com.paylink.paylink_backend.common.entity.SettlementRecord;
+import com.paylink.paylink_backend.common.exception.DuplicateResourceException;
+import com.paylink.paylink_backend.common.repository.BillerRepository;
 import com.paylink.paylink_backend.common.repository.ReconciliationDifferenceRepository;
-import com.paylink.paylink_backend.reconciliation.repository.ReconciliationPaymentRepository;
 import com.paylink.paylink_backend.common.repository.SettlementFileRepository;
 import com.paylink.paylink_backend.common.repository.SettlementRecordRepository;
+import com.paylink.paylink_backend.payment.service.UnknownPaymentRetryService;
+import com.paylink.paylink_backend.reconciliation.dtos.ReconciliationReportResponse;
+import com.paylink.paylink_backend.reconciliation.dtos.RunReconciliationRequest;
+import com.paylink.paylink_backend.reconciliation.dtos.SettlementRecordItemRequest;
+import com.paylink.paylink_backend.reconciliation.repository.ReconciliationPaymentRepository;
 import com.paylink.paylink_backend.reconciliation.service.ReconciliationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -60,6 +62,9 @@ class ReconciliationServiceTest {
 
     @Mock
     private AuditService auditService;
+
+    @Mock
+    private UnknownPaymentRetryService unknownPaymentRetryService;
 
     @InjectMocks
     private ReconciliationService reconciliationService;
@@ -234,5 +239,129 @@ class ReconciliationServiceTest {
         assertEquals(1, report.matchedCount());
         assertEquals(1, report.differenceCount());
         assertEquals(ReconciliationDifference.TYPE_DUPLICATE_ENTRY, report.discrepancies().get(0).differenceType());
+    }
+
+    @Test
+    void runReconciliation_unknownConfirmedInSettlement_resolvesCompletedWithoutDiscrepancy() {
+        Payment unknownPayment = buildPayment(501L, "PAY-UNK-OK", "Unknown", "200.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "elec_unk_ok.json"))
+                .thenReturn(false);
+        when(paymentRepository.findByPaymentReference("PAY-UNK-OK"))
+                .thenReturn(Optional.of(unknownPayment));
+        when(unknownPaymentRetryService.resolveFromSettlement(501L, true, null, "SETTLEMENT_CONFIRMED"))
+                .thenReturn(true);
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findUnknownReadyForReconciliationBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "elec_unk_ok.json",
+                List.of(new SettlementRecordItemRequest("PAY-UNK-OK", new BigDecimal("200.00"), "COMPLETED"))
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, null);
+
+        assertEquals("MATCHED", report.status());
+        assertEquals(1, report.matchedCount());
+        assertEquals(0, report.differenceCount());
+        verify(unknownPaymentRetryService).resolveFromSettlement(501L, true, null, "SETTLEMENT_CONFIRMED");
+    }
+
+    @Test
+    void runReconciliation_unknownRefusedInSettlement_resolvesFailedAndRefunded() {
+        Payment unknownPayment = buildPayment(502L, "PAY-UNK-FAIL", "Unknown", "120.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "elec_unk_fail.json"))
+                .thenReturn(false);
+        when(paymentRepository.findByPaymentReference("PAY-UNK-FAIL"))
+                .thenReturn(Optional.of(unknownPayment));
+        when(unknownPaymentRetryService.resolveFromSettlement(
+                502L, false, "SETTLEMENT_FAILED", "SETTLEMENT_REFUSED"))
+                .thenReturn(true);
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findUnknownReadyForReconciliationBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "elec_unk_fail.json",
+                List.of(new SettlementRecordItemRequest("PAY-UNK-FAIL", new BigDecimal("120.00"), "FAILED"))
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, null);
+
+        assertEquals("MATCHED", report.status());
+        assertEquals(1, report.matchedCount());
+        assertEquals(0, report.differenceCount());
+        verify(unknownPaymentRetryService).resolveFromSettlement(
+                502L, false, "SETTLEMENT_FAILED", "SETTLEMENT_REFUSED"
+        );
+    }
+
+    @Test
+    void runReconciliation_unknownWithAmountMismatch_doesNotAutoResolve() {
+        Payment unknownPayment = buildPayment(503L, "PAY-UNK-AMT", "Unknown", "100.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "elec_unk_amt.json"))
+                .thenReturn(false);
+        when(paymentRepository.findByPaymentReference("PAY-UNK-AMT"))
+                .thenReturn(Optional.of(unknownPayment));
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findUnknownReadyForReconciliationBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "elec_unk_amt.json",
+                List.of(new SettlementRecordItemRequest("PAY-UNK-AMT", new BigDecimal("90.00"), "COMPLETED"))
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, 99L);
+
+        assertEquals("DISCREPANCIES_FOUND", report.status());
+        assertEquals(2, report.differenceCount());
+        verify(unknownPaymentRetryService, never()).resolveFromSettlement(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    void runReconciliation_unknownMissingFromSettlement_resolvesAndFlagsDiscrepancy() {
+        Payment unknownPayment = buildPayment(504L, "PAY-UNK-MISS", "Unknown", "80.00");
+
+        when(billerRepository.findById(1)).thenReturn(Optional.of(biller));
+        when(settlementFileRepository.existsByBillerIdAndFileName(1, "elec_unk_miss.json"))
+                .thenReturn(false);
+        when(paymentRepository.findCompletedPaymentsForBillerBetween(eq(1), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findUnknownReadyForReconciliationBetween(eq(1), any(), any()))
+                .thenReturn(List.of(unknownPayment));
+        when(unknownPaymentRetryService.resolveFromSettlement(
+                504L, false, "MISSING_IN_SETTLEMENT", "SETTLEMENT_MISSING"))
+                .thenReturn(true);
+
+        RunReconciliationRequest request = new RunReconciliationRequest(
+                1,
+                settlementDate,
+                "elec_unk_miss.json",
+                List.of()
+        );
+
+        ReconciliationReportResponse report = reconciliationService.runReconciliation(request, null);
+
+        assertEquals("DISCREPANCIES_FOUND", report.status());
+        assertEquals(1, report.differenceCount());
+        assertEquals(ReconciliationDifference.TYPE_MISSING_IN_SETTLEMENT,
+                report.discrepancies().get(0).differenceType());
+        assertTrue(report.discrepancies().get(0).detail().contains("marked Failed and refunded"));
     }
 }
