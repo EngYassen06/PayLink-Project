@@ -128,14 +128,15 @@ public class WaterSoapService {
             }
 
             if (req.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
-                return fault(HttpStatus.BAD_REQUEST, "soap:Client", "Payment amount must be greater than zero");
+                return rejectedPayment(bill, paymentRef, req.getAmount(),
+                        "Payment amount must be greater than zero");
             }
             if (req.getAmount().compareTo(bill.getAmount()) > 0) {
-                return fault(HttpStatus.BAD_REQUEST, "soap:Client",
+                return rejectedPayment(bill, paymentRef, req.getAmount(),
                         "Payment amount (" + req.getAmount() + ") exceeds bill amount (" + bill.getAmount() + ")");
             }
             if (req.getAmount().compareTo(bill.getAmount()) < 0) {
-                return fault(HttpStatus.BAD_REQUEST, "soap:Client",
+                return rejectedPayment(bill, paymentRef, req.getAmount(),
                         "Partial payment is not allowed; expected exact bill amount (" + bill.getAmount() + ")");
             }
 
@@ -146,6 +147,26 @@ public class WaterSoapService {
 
             return okPayment(bill, "Water bill paid successfully");
         }
+    }
+
+    private ResponseEntity<SoapEnvelopeResponse> rejectedPayment(
+            WaterBill bill,
+            String paymentRef,
+            BigDecimal amount,
+            String message
+    ) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new SoapEnvelopeResponse(
+                SoapResponseBody.ofPayment(new SoapResponseBody.PayWaterBillResponse(
+                        bill.getBillId(),
+                        bill.getAccountNumber(),
+                        paymentRef,
+                        amount,
+                        "EGP",
+                        "REJECTED",
+                        null,
+                        message
+                ))
+        ));
     }
 
     private ResponseEntity<SoapEnvelopeResponse> handlePaymentStatus(SoapRequestBody.GetPaymentStatusRequest req) {
