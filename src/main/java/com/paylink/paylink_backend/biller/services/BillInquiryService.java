@@ -1,3 +1,4 @@
+
 package com.paylink.paylink_backend.biller.services;
 
 import com.paylink.paylink_backend.biller.dtos.BillInquiryException;
@@ -15,6 +16,7 @@ import com.paylink.paylink_backend.integration.BillerAdapter;
 import com.paylink.paylink_backend.integration.BillerGateway;
 import com.paylink.paylink_backend.integration.UnsupportedBillerException;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -42,8 +44,7 @@ import java.util.concurrent.TimeoutException;
 @Service
 public class BillInquiryService {
 
-    private static final long INQUIRY_TIMEOUT_SECONDS = 10;
-    private static final String BATCH_INTEGRATION_TYPE = "BATCH";
+    private static final long DEFAULT_TIMEOUT_MILLIS = 10_000;
 
     private final BillerRepository billerRepository;
     private final BillerServiceRepository billerServiceRepository;
@@ -51,6 +52,7 @@ public class BillInquiryService {
     private final BillerGateway billerGateway;
     private final FeeService feeService;
     private final TransactionTemplate readOnlyTx;
+    private final long timeoutMillis;
 
     private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "bill-inquiry");
@@ -58,6 +60,7 @@ public class BillInquiryService {
         return t;
     });
 
+    @Autowired
     public BillInquiryService(
             BillerRepository billerRepository,
             BillerServiceRepository billerServiceRepository,
@@ -65,11 +68,24 @@ public class BillInquiryService {
             BillerGateway billerGateway,
             FeeService feeService,
             PlatformTransactionManager transactionManager) {
+        this(billerRepository, billerServiceRepository, promotionRepository,
+                billerGateway, feeService, transactionManager, DEFAULT_TIMEOUT_MILLIS);
+    }
+
+    public BillInquiryService(
+            BillerRepository billerRepository,
+            BillerServiceRepository billerServiceRepository,
+            PromotionRepository promotionRepository,
+            BillerGateway billerGateway,
+            FeeService feeService,
+            PlatformTransactionManager transactionManager,
+            long timeoutMillis) {
         this.billerRepository = billerRepository;
         this.billerServiceRepository = billerServiceRepository;
         this.promotionRepository = promotionRepository;
         this.billerGateway = billerGateway;
         this.feeService = feeService;
+        this.timeoutMillis = timeoutMillis;
         this.readOnlyTx = new TransactionTemplate(transactionManager);
         this.readOnlyTx.setReadOnly(true);
     }
@@ -102,6 +118,11 @@ public class BillInquiryService {
         );
     }
 
+    private static boolean isBatchOnly(Biller biller) {
+        String type = biller.getIntegrationType();
+        return type != null && type.toUpperCase(Locale.ROOT).startsWith("BATCH");
+    }
+
 
     private PreparedInquiry prepare(BillInquiryRequest request) {
         Biller biller = billerRepository.findById(request.billerId())
@@ -124,7 +145,7 @@ public class BillInquiryService {
             throw new BillInquiryException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Service is not active");
         }
-        if (BATCH_INTEGRATION_TYPE.equalsIgnoreCase(biller.getIntegrationType())) {
+        if (isBatchOnly(biller)) {
             throw new BillInquiryException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Biller " + biller.getCode()
                             + " is batch-only and does not support live bill inquiry");
@@ -132,6 +153,10 @@ public class BillInquiryService {
 
         String customerReference = validateInputs(service, biller.getCode(), request.inputValues());
 
+        if ("TOPUPNET".equalsIgnoreCase(biller.getCode()) && request.amount() == null) {
+            throw new BillInquiryException(HttpStatus.BAD_REQUEST,
+                    "Amount is required for TopUpNet inquiry");
+        }
         return new PreparedInquiry(
                 biller.getId(),
                 service.getId(),
@@ -143,6 +168,7 @@ public class BillInquiryService {
 
     private String validateInputs(BillerService service, String billerCode,
                                   Map<Integer, String> inputValues) {
+
         Map<Integer, String> values = inputValues == null ? Map.of() : inputValues;
         List<ServiceInputField> activeFields = service.getInputFields() == null
                 ? List.of()
@@ -217,11 +243,11 @@ public class BillInquiryService {
         Future<BillerAdapter.BillerInquiryResponse> future =
                 executor.submit(() -> billerGateway.inquire(adapterRequest));
         try {
-            return future.get(INQUIRY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
             future.cancel(true);
             throw new BillInquiryException(HttpStatus.GATEWAY_TIMEOUT,
-                    "Biller did not respond within " + INQUIRY_TIMEOUT_SECONDS + " seconds");
+                    "Biller did not respond within " + (timeoutMillis / 1000) + " seconds");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             future.cancel(true);
