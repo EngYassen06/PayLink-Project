@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * PayLink FinTech Design Tokens (Mercury / Stripe Standard)
+ * Mirrors Figma collections: 01 Primitives -> 02 Semantic Tokens -> 03 Layout
+ * ============================================================================ */
+
+:root {
+  /* Surfaces */
+  --color-bg-canvas: #F8FAFC;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F1F5F9;
+  --color-bg-sidebar-active: #F1F5F9;
+
+  /* Ink / Typography */
+  --color-ink-primary: #0F172A;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #94A3B8;
+  --color-ink-on-primary: #FFFFFF;
+
+  /* Borders */
+  --color-border-hairline: #E2E8F0;
+  --color-border-strong: #CBD5E1;
+
+  /* Brand (Easily swappable globally) */
+  --color-brand-primary: #0F172A;
+  --color-brand-primary-hover: #1E293B;
+  --color-brand-accent: #2563EB;
+  --color-brand-accent-hover: #1D4ED8;
+  --color-brand-accent-subtle: #EFF6FF;
+  --color-brand-accent-border: #BFDBFE;
+
+  /* Semantic Statuses — Emerald strictly reserved for success states */
+  --color-status-completed-fg: #059669;
+  --color-status-completed-bg: #ECFDF5;
+  --color-status-completed-bdr: #A7F3D0;
+
+  --color-status-sent-fg: #2563EB;
+  --color-status-sent-bg: #EFF6FF;
+  --color-status-sent-bdr: #BFDBFE;
+
+  --color-status-held-fg: #0369A1;
+  --color-status-held-bg: #F0F9FF;
+  --color-status-held-bdr: #BAE6FD;
+
+  --color-status-unknown-fg: #B45309;
+  --color-status-unknown-bg: #FFFBEB;
+  --color-status-unknown-bdr: #FDE68A;
+
+  --color-status-refunded-fg: #4338CA;
+  --color-status-refunded-bg: #EEF2FF;
+  --color-status-refunded-bdr: #C7D2FE;
+
+  --color-status-danger-fg: #BE123C;
+  --color-status-danger-bg: #FFF1F2;
+  --color-status-danger-bdr: #FECDD3;
+}
+
+@theme inline {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--color-bg-canvas);
+  --color-surface: var(--color-bg-surface);
+  --color-subtle: var(--color-bg-subtle);
+  --color-sidebar-active: var(--color-bg-sidebar-active);
+
+  --color-ink: var(--color-ink-primary);
+  --color-ink-secondary: var(--color-ink-secondary);
+  --color-ink-muted: var(--color-ink-muted);
+
+  --color-hairline: var(--color-border-hairline);
+  --color-border-strong: var(--color-border-strong);
+
+  --color-brand-navy: var(--color-brand-primary);
+  --color-brand-navy-hover: var(--color-brand-primary-hover);
+  --color-brand-blue: var(--color-brand-accent);
+  --color-brand-blue-hover: var(--color-brand-accent-hover);
+  --color-brand-blue-subtle: var(--color-brand-accent-subtle);
+  --color-brand-blue-border: var(--color-brand-accent-border);
+
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
+  --shadow-float: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-bg-canvas);
+    color: var(--color-ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Tabular monospace utility strictly for EGP balances, fees, deltas, and references */
+.font-money {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Restrained pulse animation for live SentToBiller status dot */
+@keyframes paylink-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.35);
+  }
+}
+
+.animate-status-pulse {
+  animation: paylink-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
