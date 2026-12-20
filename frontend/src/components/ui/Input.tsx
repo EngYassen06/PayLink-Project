@@ -54,7 +54,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             aria-invalid={hasError}
             aria-describedby={error || helperText ? messageId : undefined}
             className={cn(
-              'h-10 w-full rounded-lg bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]',
+              'h-11 w-full rounded-xl bg-[var(--color-bg-surface)] px-3.5 text-sm text-[var(--color-ink-primary)] shadow-[0_1px_2px_rgb(20_36_58/3%)]',
               'placeholder:text-[var(--color-ink-muted)] transition-all duration-150',
               'border focus:outline-none',
               hasError

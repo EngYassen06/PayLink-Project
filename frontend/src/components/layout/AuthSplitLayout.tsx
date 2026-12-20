@@ -39,11 +39,11 @@ export function AuthSplitLayout({ children }: AuthSplitLayoutProps) {
   return (
     <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[var(--color-bg-canvas)]">
       {/* Left Institutional Trust Panel (Desktop) */}
-      <aside className="hidden lg:flex lg:w-[460px] xl:w-[500px] shrink-0 flex-col justify-between bg-[var(--color-brand-primary)] text-white px-10 py-11 border-r border-[#1E293B]">
+      <aside className="hidden lg:flex lg:w-[460px] xl:w-[500px] shrink-0 flex-col justify-between bg-[var(--color-brand-primary)] text-white px-10 py-11 border-r border-[#1E293B] relative overflow-hidden">
         <div className="space-y-9">
           {/* Brand Wordmark */}
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-brand-accent)] text-base font-bold text-white shadow-xs">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-accent)] text-base font-bold text-white shadow-[0_8px_24px_rgb(53_103_232/32%)]">
               P
             </div>
             <span className="text-xl font-semibold tracking-[-0.02em]">PayLink</span>
@@ -63,7 +63,7 @@ export function AuthSplitLayout({ children }: AuthSplitLayoutProps) {
           </div>
 
           {/* Calm Architecture Trust Box */}
-          <div className="rounded-xl border border-[#1E293B] bg-[#1E293B]/60 p-5 space-y-4">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.045] p-5 space-y-4 shadow-[0_16px_40px_rgb(0_0_0/12%)]">
             <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#94A3B8]">
               Built for reliability
             </p>
@@ -132,8 +132,8 @@ export function AuthSplitLayout({ children }: AuthSplitLayoutProps) {
       </header>
 
       {/* Right Centered Auth Form Area */}
-      <main className="flex-1 flex items-center justify-center px-4 py-10 sm:px-8">
-        <div className="w-full max-w-[430px]">{children}</div>
+      <main className="flex-1 flex items-center justify-center px-4 py-8 sm:px-8 lg:px-12">
+        <div className="w-full max-w-[450px]">{children}</div>
       </main>
     </div>
   );

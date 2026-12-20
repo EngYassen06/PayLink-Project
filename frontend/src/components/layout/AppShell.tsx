@@ -132,10 +132,10 @@ export function AppShell() {
             onClick={onItemClick}
             className={({ isActive }) =>
               cn(
-                'group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors duration-150',
+                'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-200 ease-out hover:translate-x-0.5',
                 isActive
-                  ? 'bg-[var(--color-bg-sidebar-active)] text-[var(--color-ink-primary)]'
-                  : 'text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-canvas)] hover:text-[var(--color-ink-primary)]',
+                  ? 'bg-white/10 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/6%)]'
+                  : 'text-slate-300 hover:bg-white/[0.07] hover:text-white',
               )
             }
           >
@@ -143,7 +143,7 @@ export function AppShell() {
               <>
                 {isActive && (
                   <span
-                    className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-[var(--color-brand-accent)]"
+                    className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-blue-300 shadow-[0_0_12px_rgb(147_197_253/70%)]"
                     aria-hidden="true"
                   />
                 )}
@@ -151,8 +151,8 @@ export function AppShell() {
                   className={cn(
                     'h-4 w-4 shrink-0 transition-colors',
                     isActive
-                      ? 'text-[var(--color-brand-accent)]'
-                      : 'text-[var(--color-ink-muted)] group-hover:text-[var(--color-ink-secondary)]',
+                      ? 'text-blue-300'
+                      : 'text-slate-400 group-hover:text-slate-200',
                   )}
                   aria-hidden="true"
                 />
@@ -167,27 +167,27 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--color-bg-canvas)] flex flex-col lg:flex-row">
-      {/* Desktop Left Sidebar (248px, Crisp White + Hairline Border) */}
-      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:sticky lg:top-0 lg:h-screen bg-[var(--color-bg-surface)] border-r border-[var(--color-border-hairline)] px-4 py-5">
-        <div className="space-y-6">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:w-[264px] lg:shrink-0 lg:flex-col lg:justify-between lg:sticky lg:top-0 lg:h-screen bg-[var(--color-brand-primary)] text-white border-r border-white/10 px-5 py-6 motion-safe:animate-[sidebar-enter_650ms_cubic-bezier(0.22,1,0.36,1)_both]">
+        <div className="space-y-8">
           {/* Brand Header */}
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-primary)] text-sm font-bold text-white">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-accent)] text-sm font-bold text-white shadow-[0_5px_12px_rgb(53_103_232/24%)]">
                 P
               </div>
-              <span className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--color-ink-primary)] truncate">
+              <span className="text-[18px] font-bold tracking-[-0.035em] text-white truncate">
                 PayLink
               </span>
             </div>
-            <span className="rounded-md border border-[var(--color-border-hairline)] bg-[var(--color-bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-secondary)] shrink-0">
+            <span className="rounded-lg border border-white/15 bg-white/[0.07] px-2 py-0.5 text-[11px] font-medium text-blue-100 shrink-0">
               {roleLabel}
             </span>
           </div>
 
           {/* Authorized Role Navigation */}
           <div className="space-y-2">
-            <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
+            <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
               Workspace
             </p>
             {renderNavLinks()}
@@ -195,19 +195,19 @@ export function AppShell() {
         </div>
 
         {/* Footer: Health Indicator + Signed-in Profile & Sign Out */}
-        <div className="space-y-3 pt-4 border-t border-[var(--color-border-hairline)]">
+        <div className="space-y-3 pt-4 border-t border-white/10">
           <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
 
-          <div className="rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] p-2.5 space-y-2.5">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-3 space-y-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand-primary)] text-xs font-semibold text-white">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand-accent)] text-xs font-semibold text-white">
                 {initials}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium text-[var(--color-ink-primary)] leading-tight">
+                <p className="truncate text-[13px] font-medium text-white leading-tight">
                   {user.fullName}
                 </p>
-                <p className="truncate text-[11px] text-[var(--color-ink-muted)] leading-tight mt-0.5">
+                <p className="truncate text-[11px] text-slate-400 leading-tight mt-0.5">
                   {user.email}
                 </p>
               </div>
@@ -216,7 +216,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-ink-primary)] transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12] hover:text-white transition-all duration-200 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sign out</span>
@@ -226,20 +226,20 @@ export function AppShell() {
       </aside>
 
       {/* Mobile Sticky Top Header (Clean at 390px) */}
-      <header className="lg:hidden sticky top-0 z-30 flex h-14 items-center justify-between bg-[var(--color-bg-surface)] border-b border-[var(--color-border-hairline)] px-4">
+      <header className="lg:hidden sticky top-0 z-30 flex h-16 items-center justify-between bg-[var(--color-brand-primary)] text-white border-b border-white/10 px-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="Open navigation menu"
-            className="flex h-9 w-9 -ml-1.5 items-center justify-center rounded-lg text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-ink-primary)] cursor-pointer"
+            className="flex h-9 w-9 -ml-1.5 items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-brand-primary)] text-xs font-bold text-white">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-accent)] text-xs font-bold text-white">
             P
           </div>
-          <span className="text-base font-semibold tracking-[-0.01em] text-[var(--color-ink-primary)]">
+          <span className="text-base font-semibold tracking-[-0.01em] text-white">
             PayLink
           </span>
         </div>
@@ -249,11 +249,11 @@ export function AppShell() {
             title={isHealthy ? 'System Operational' : 'Service Unavailable'}
             className={cn(
               'h-2 w-2 rounded-full',
-              isHealthy ? 'bg-[var(--color-status-completed-fg)]' : 'bg-[var(--color-ink-muted)]',
+              isHealthy ? 'bg-emerald-400' : 'bg-slate-400',
             )}
             aria-hidden="true"
           />
-          <span className="rounded-full border border-[var(--color-border-hairline)] bg-[var(--color-bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-secondary)]">
+          <span className="rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-blue-100">
             {roleLabel}
           </span>
         </div>
@@ -263,17 +263,17 @@ export function AppShell() {
       {mobileMenuOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Navigation menu">
           <div
-            className="fixed inset-0 bg-[#0F172A]/40 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-[#0F172A]/55 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 flex w-[280px] max-w-[82vw] flex-col justify-between bg-[var(--color-bg-surface)] px-4 py-5 shadow-[var(--shadow-float)]">
+          <div className="relative z-10 flex w-[300px] max-w-[86vw] flex-col justify-between bg-[var(--color-brand-primary)] text-white px-5 py-6 shadow-[var(--shadow-float)] motion-safe:animate-[drawer-enter_350ms_cubic-bezier(0.22,1,0.36,1)_both]">
             <div className="space-y-6">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-brand-primary)] text-sm font-bold text-white">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--color-brand-accent)] text-sm font-bold text-white">
                     P
                   </div>
-                  <span className="text-base font-semibold text-[var(--color-ink-primary)]">
+                  <span className="text-base font-semibold text-white">
                     PayLink
                   </span>
                 </div>
@@ -281,32 +281,32 @@ export function AppShell() {
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Close navigation menu"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-subtle)] cursor-pointer"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
 
               <div className="space-y-2">
-                <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
+                <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
                   {roleLabel} Workspace
                 </p>
                 {renderNavLinks(() => setMobileMenuOpen(false))}
               </div>
             </div>
 
-            <div className="space-y-3 pt-4 border-t border-[var(--color-border-hairline)]">
+            <div className="space-y-3 pt-4 border-t border-white/10">
               <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
-              <div className="rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] p-3 space-y-2.5">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-3 space-y-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand-primary)] text-xs font-semibold text-white">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand-accent)] text-xs font-semibold text-white">
                     {initials}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-[var(--color-ink-primary)]">
+                    <p className="truncate text-[13px] font-medium text-white">
                       {user.fullName}
                     </p>
-                    <p className="truncate text-[11px] text-[var(--color-ink-muted)]">
+                    <p className="truncate text-[11px] text-slate-400">
                       {user.email}
                     </p>
                   </div>
@@ -314,7 +314,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-subtle)] cursor-pointer"
+                  className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Sign out</span>
@@ -326,8 +326,8 @@ export function AppShell() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:py-8 lg:pb-10">
-        <div className="mx-auto w-full max-w-[1160px]">
+      <main className="flex-1 min-w-0 px-4 py-6 pb-24 sm:px-7 lg:px-10 lg:py-9 lg:pb-12">
+        <div className="mx-auto w-full max-w-[1240px]">
           <Outlet />
         </div>
       </main>
@@ -335,7 +335,7 @@ export function AppShell() {
       {/* Mobile Sticky Bottom Navigation (Fits cleanly at 390px without clipping) */}
       <nav
         aria-label="Primary mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-[var(--color-bg-surface)] border-t border-[var(--color-border-hairline)] grid"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-[var(--color-brand-primary)] text-slate-300 border-t border-white/10 grid"
         style={{ gridTemplateColumns: `repeat(${mobileBottomItems.length}, minmax(0, 1fr))` }}
       >
         {mobileBottomItems.map((item) => {
@@ -346,10 +346,10 @@ export function AppShell() {
               to={item.to}
               className={({ isActive }) =>
                 cn(
-                  'relative flex flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-colors',
+                  'relative flex flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-all duration-200',
                   isActive
-                    ? 'text-[var(--color-brand-accent)]'
-                    : 'text-[var(--color-ink-muted)]',
+                    ? 'text-blue-300'
+                    : 'text-slate-400 hover:text-white',
                 )
               }
             >
@@ -357,7 +357,7 @@ export function AppShell() {
                 <>
                   {isActive && (
                     <span
-                      className="absolute top-0 left-1/2 h-[2.5px] w-7 -translate-x-1/2 rounded-b bg-[var(--color-brand-accent)]"
+                      className="absolute top-0 left-1/2 h-[2.5px] w-7 -translate-x-1/2 rounded-b bg-blue-300 shadow-[0_0_12px_rgb(147_197_253/55%)]"
                       aria-hidden="true"
                     />
                   )}

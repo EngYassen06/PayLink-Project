@@ -37,9 +37,9 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-xs gap-1.5',
-  md: 'h-10 px-4 text-[13px] gap-2',
-  lg: 'h-11 px-5 text-sm gap-2',
+  sm: 'h-9 px-3.5 text-xs gap-1.5',
+  md: 'h-10.5 px-4.5 text-[13px] gap-2',
+  lg: 'h-12 px-5.5 text-sm gap-2',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
@@ -67,7 +67,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={isDisabled}
         className={cn(
-          'inline-flex items-center justify-center rounded-lg font-medium transition-colors duration-150 select-none',
+          'inline-flex items-center justify-center rounded-xl font-semibold tracking-[-0.01em] transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] select-none',
           'focus-visible:outline-none focus-visible:ring-3',
           'disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer',
           VARIANT_CLASSES[variant],

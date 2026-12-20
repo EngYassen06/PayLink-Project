@@ -9,7 +9,7 @@ export function Card({ elevated = false, className, ...props }: CardProps) {
   return (
     <div
       className={cn(
-        'rounded-xl bg-[var(--color-bg-surface)] border border-[var(--color-border-hairline)]',
+        'rounded-2xl bg-[var(--color-bg-surface)] border border-[var(--color-border-hairline)] transition-[border-color,box-shadow] duration-300 ease-out hover:border-[var(--color-border-strong)]',
         elevated ? 'shadow-[var(--shadow-float)]' : 'shadow-[var(--shadow-card)]',
         className,
       )}
@@ -21,7 +21,7 @@ export function Card({ elevated = false, className, ...props }: CardProps) {
 export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('flex flex-col gap-1 px-6 pt-5 pb-4', className)}
+      className={cn('flex flex-col gap-1.5 px-6 pt-6 pb-5', className)}
       {...props}
     />
   );
