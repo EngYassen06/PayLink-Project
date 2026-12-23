@@ -15,7 +15,6 @@ import type { PaymentResponse, PaymentStatus } from '@/types/api';
 import {
   Button,
   Card,
-  CardDescription,
   CardHeader,
   CardTitle,
   ErrorBanner,
@@ -24,31 +23,47 @@ import {
 } from '@/components/ui';
 import { paymentApi, QUERY_KEYS } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import {
-  formatDateTime,
-  formatMoneyNumber,
-  getPaymentStatusLabel,
-  isTerminalPaymentStatus,
-} from '@/lib/format';
+import { formatDateTime, isTerminalPaymentStatus } from '@/lib/format';
 
-const STATUS_FILTERS: Array<'ALL' | PaymentStatus> = [
-  'ALL',
-  'Completed',
-  'SentToBiller',
-  'FundsHeld',
-  'Initiated',
-  'Unknown',
-  'Refunded',
-  'Failed',
-  'Rejected',
+type ConsumerStatusFilter = 'ALL' | 'PAID' | 'PROCESSING' | 'REFUNDED' | 'FAILED';
+
+const CONSUMER_FILTERS: Array<{ value: ConsumerStatusFilter; label: string }> = [
+  { value: 'ALL', label: 'All' },
+  { value: 'PAID', label: 'Paid' },
+  { value: 'PROCESSING', label: 'Processing' },
+  { value: 'REFUNDED', label: 'Refunded' },
+  { value: 'FAILED', label: 'Failed' },
 ];
+
+function matchesConsumerStatus(
+  status: PaymentStatus,
+  filter: ConsumerStatusFilter,
+): boolean {
+  switch (filter) {
+    case 'ALL':
+      return true;
+    case 'PAID':
+      return status === 'Completed';
+    case 'PROCESSING':
+      return (
+        status === 'SentToBiller' ||
+        status === 'FundsHeld' ||
+        status === 'Initiated' ||
+        status === 'Unknown'
+      );
+    case 'REFUNDED':
+      return status === 'Refunded';
+    case 'FAILED':
+      return status === 'Failed' || status === 'Rejected';
+  }
+}
 
 export function PaymentsHistoryPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | PaymentStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<ConsumerStatusFilter>('ALL');
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -62,7 +77,7 @@ export function PaymentsHistoryPage() {
     const normalizedSearch = searchTerm.trim().toLowerCase();
 
     return list.filter((p) => {
-      if (statusFilter !== 'ALL' && p.status !== statusFilter) {
+      if (!matchesConsumerStatus(p.status, statusFilter)) {
         return false;
       }
       if (
@@ -102,7 +117,7 @@ export function PaymentsHistoryPage() {
     try {
       await navigator.clipboard.writeText(ref);
       setCopied(true);
-      toast.success('Payment reference copied');
+      toast.success('Reference copied');
       setTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error('Unable to copy reference');
@@ -122,16 +137,11 @@ export function PaymentsHistoryPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1 min-w-0">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink-primary)]">
-            Payments
-          </h1>
-          <p className="text-sm text-[var(--color-ink-secondary)]">
-            Search your bill payment receipts, filter by settlement status, and inspect full fee breakdowns.
-          </p>
-        </div>
+      {/* Clean Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink-primary)]">
+          Payments
+        </h1>
 
         <Button
           variant="primary"
@@ -139,7 +149,7 @@ export function PaymentsHistoryPage() {
           leftIcon={<Plus className="h-4 w-4" />}
           className="self-start sm:self-auto shrink-0"
         >
-          New Bill Payment
+          New Payment
         </Button>
       </div>
 
@@ -147,40 +157,33 @@ export function PaymentsHistoryPage() {
       <Card>
         <CardHeader className="border-b border-[var(--color-border-hairline)] space-y-4 pb-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-0.5">
-              <CardTitle>Payment History</CardTitle>
-              <CardDescription>
-                Select any row to open its full transaction receipt.
-              </CardDescription>
-            </div>
+            <CardTitle>History</CardTitle>
 
-            {/* Search Reference Input */}
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full sm:w-64">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-ink-muted)]"
                 aria-hidden="true"
               />
               <input
                 type="search"
-                aria-label="Search by payment reference"
-                placeholder="Search reference (e.g. PAY-…)"
+                aria-label="Search payments"
+                placeholder="Search reference…"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="h-9 w-full rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-xs font-money text-[var(--color-ink-primary)] placeholder:font-sans placeholder:text-[var(--color-ink-muted)] focus:border-[var(--color-brand-accent)] focus:bg-[var(--color-bg-surface)] focus:outline-none focus:ring-3 focus:ring-[var(--color-brand-accent)]/20"
+                className="h-9 w-full rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] focus:border-[var(--color-brand-accent)] focus:bg-[var(--color-bg-surface)] focus:outline-none focus:ring-3 focus:ring-[var(--color-brand-accent)]/20"
               />
             </div>
           </div>
 
-          {/* All 8 Exact PaymentStatus Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {STATUS_FILTERS.map((st) => {
-              const isSelected = statusFilter === st;
-              const label = st === 'ALL' ? 'All Statuses' : getPaymentStatusLabel(st);
+          {/* 5 Clean Consumer Status Filter Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {CONSUMER_FILTERS.map((item) => {
+              const isSelected = statusFilter === item.value;
               return (
                 <button
-                  key={st}
+                  key={item.value}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => setStatusFilter(item.value)}
                   className={cn(
                     'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
                     isSelected
@@ -188,7 +191,7 @@ export function PaymentsHistoryPage() {
                       : 'bg-[var(--color-bg-surface)] border-[var(--color-border-hairline)] text-[var(--color-ink-secondary)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-ink-primary)]',
                   )}
                 >
-                  {label}
+                  {item.label}
                 </button>
               );
             })}
@@ -210,7 +213,7 @@ export function PaymentsHistoryPage() {
               onClick={() => void paymentsQuery.refetch()}
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
             >
-              Retry loading payments
+              Try again
             </Button>
           </div>
         ) : filteredPayments.length === 0 ? (
@@ -218,18 +221,18 @@ export function PaymentsHistoryPage() {
             <div className="space-y-1">
               <p className="text-sm font-medium text-[var(--color-ink-primary)]">
                 {(paymentsQuery.data?.length ?? 0) === 0
-                  ? 'No bill payments yet'
-                  : 'No matching payments found'}
+                  ? 'No payments yet'
+                  : 'No matching payments'}
               </p>
-              <p className="text-xs text-[var(--color-ink-secondary)] max-w-md mx-auto">
+              <p className="text-xs text-[var(--color-ink-muted)]">
                 {(paymentsQuery.data?.length ?? 0) === 0
-                  ? 'Once you pay your first utility bill or mobile top-up, your receipts will appear here.'
-                  : 'Try clearing your reference search or switching to "All Statuses".'}
+                  ? 'Your bill payment receipts will appear here.'
+                  : 'Try clearing your search or choosing another filter.'}
               </p>
             </div>
             {(paymentsQuery.data?.length ?? 0) === 0 ? (
               <Button variant="secondary" size="sm" onClick={() => navigate('/pay')}>
-                Pay Your First Bill
+                Pay a Bill
               </Button>
             ) : (
               <Button
@@ -240,33 +243,30 @@ export function PaymentsHistoryPage() {
                   setStatusFilter('ALL');
                 }}
               >
-                Reset Filters
+                Reset
               </Button>
             )}
           </div>
         ) : (
           <>
-            {/* Desktop Table */}
+            {/* Desktop Clean 4-Column Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)]">
                     <th className="py-2.5 pl-6 pr-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Payment Reference
+                      Reference
+                    </th>
+                    <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
+                      Date
                     </th>
                     <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
                       Status
                     </th>
-                    <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Date &amp; Time
-                    </th>
-                    <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Bill + Fee
-                    </th>
                     <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
                       Total
                     </th>
-                    <th className="py-2.5 pl-2 pr-6 w-10" aria-label="Details" />
+                    <th className="py-2.5 pl-2 pr-6 w-10" aria-label="Receipt" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-hairline)]">
@@ -296,14 +296,11 @@ export function PaymentsHistoryPage() {
                         >
                           {payment.paymentReference}
                         </td>
-                        <td className="py-3.5 px-3">
-                          <StatusBadge status={payment.status} />
-                        </td>
                         <td className="py-3.5 px-3 text-xs text-[var(--color-ink-muted)]">
                           {formatDateTime(payment.createdAt)}
                         </td>
-                        <td className="py-3.5 px-3 text-right text-xs font-money text-[var(--color-ink-secondary)]">
-                          {formatMoneyNumber(payment.amount)} + {formatMoneyNumber(payment.fee)}
+                        <td className="py-3.5 px-3">
+                          <StatusBadge status={payment.status} />
                         </td>
                         <td className="py-3.5 px-3 text-right">
                           <MoneyAmount amount={payment.totalAmount} currency="EGP" />
@@ -321,7 +318,7 @@ export function PaymentsHistoryPage() {
               </table>
             </div>
 
-            {/* Mobile Stacked Cards (Zero clipping at 390px) */}
+            {/* Mobile Stacked Cards (Clean at 390px) */}
             <div className="md:hidden divide-y divide-[var(--color-border-hairline)]">
               {filteredPayments.map((payment) => {
                 const isSelected = payment.paymentReference === selectedRef;
@@ -334,7 +331,7 @@ export function PaymentsHistoryPage() {
                       setCopied(false);
                     }}
                     className={cn(
-                      'w-full p-4 text-left space-y-2.5 transition-colors cursor-pointer',
+                      'w-full p-4 text-left space-y-2 transition-colors cursor-pointer',
                       isSelected
                         ? 'bg-[var(--color-brand-accent-subtle)]'
                         : 'hover:bg-[var(--color-bg-canvas)]',
@@ -344,17 +341,12 @@ export function PaymentsHistoryPage() {
                       <StatusBadge status={payment.status} />
                       <MoneyAmount amount={payment.totalAmount} currency="EGP" size="md" />
                     </div>
-
                     <p className="font-money text-xs font-medium text-[var(--color-ink-primary)] break-all">
                       {payment.paymentReference}
                     </p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--color-ink-muted)]">
-                      <span>{formatDateTime(payment.createdAt)}</span>
-                      <span className="font-money">
-                        Bill {formatMoneyNumber(payment.amount)} + Fee {formatMoneyNumber(payment.fee)}
-                      </span>
-                    </div>
+                    <p className="text-[11px] text-[var(--color-ink-muted)]">
+                      {formatDateTime(payment.createdAt)}
+                    </p>
                   </button>
                 );
               })}
@@ -363,7 +355,7 @@ export function PaymentsHistoryPage() {
         )}
       </Card>
 
-      {/* Slide-Over Payment Detail Drawer */}
+      {/* Slide-Over Receipt Drawer */}
       {selectedRef !== null && (
         <div
           className="fixed inset-0 z-50 flex justify-end"
@@ -377,24 +369,18 @@ export function PaymentsHistoryPage() {
           />
 
           <aside className="relative z-10 flex h-full w-full max-w-md flex-col justify-between bg-[var(--color-bg-surface)] border-l border-[var(--color-border-hairline)] shadow-[var(--shadow-float)] overflow-y-auto">
-            <div className="p-6 space-y-6">
-              {/* Drawer Header */}
-              <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-4">
-                <div className="space-y-1">
-                  <h2
-                    id="payment-drawer-title"
-                    className="text-base font-semibold text-[var(--color-ink-primary)]"
-                  >
-                    Payment Receipt Details
-                  </h2>
-                  <p className="text-xs text-[var(--color-ink-secondary)]">
-                    Complete breakdown and settlement status.
-                  </p>
-                </div>
+            <div className="p-6 space-y-5">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-4">
+                <h2
+                  id="payment-drawer-title"
+                  className="text-base font-semibold text-[var(--color-ink-primary)]"
+                >
+                  Receipt
+                </h2>
                 <button
                   type="button"
                   onClick={() => setSelectedRef(null)}
-                  aria-label="Close details drawer"
+                  aria-label="Close receipt"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-secondary)] hover:bg-[var(--color-bg-subtle)] cursor-pointer"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -410,12 +396,9 @@ export function PaymentsHistoryPage() {
                 <ErrorBanner error={detailQuery.error} />
               ) : detailPayment ? (
                 <>
-                  {/* Hero Total Box */}
-                  <div className="rounded-xl border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                        Total Charged
-                      </span>
+                  <div className="rounded-xl border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--color-ink-muted)]">Total</span>
                       <StatusBadge status={detailPayment.status} />
                     </div>
                     <MoneyAmount
@@ -425,12 +408,9 @@ export function PaymentsHistoryPage() {
                     />
                   </div>
 
-                  {/* Copyable Payment Reference */}
-                  <div className="rounded-xl border border-[var(--color-border-hairline)] p-3.5 space-y-2">
+                  <div className="rounded-xl border border-[var(--color-border-hairline)] p-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[var(--color-ink-muted)]">
-                        Payment Reference
-                      </span>
+                      <span className="text-xs text-[var(--color-ink-muted)]">Reference</span>
                       <button
                         type="button"
                         onClick={() => void handleCopyRef(detailPayment.paymentReference)}
@@ -454,34 +434,25 @@ export function PaymentsHistoryPage() {
                     </p>
                   </div>
 
-                  {/* Itemized Breakdown */}
                   <div className="rounded-xl border border-[var(--color-border-hairline)] divide-y divide-[var(--color-border-hairline)]">
                     <div className="flex items-center justify-between px-4 py-3 text-sm">
                       <span className="text-[var(--color-ink-secondary)]">Bill Amount</span>
                       <MoneyAmount amount={detailPayment.amount} currency="EGP" />
                     </div>
                     <div className="flex items-center justify-between px-4 py-3 text-sm">
-                      <span className="text-[var(--color-ink-secondary)]">Service Fee</span>
+                      <span className="text-[var(--color-ink-secondary)]">Fee</span>
                       <MoneyAmount amount={detailPayment.fee} currency="EGP" />
                     </div>
                     <div className="flex items-center justify-between px-4 py-3 text-sm font-semibold">
-                      <span className="text-[var(--color-ink-primary)]">Total Amount</span>
+                      <span className="text-[var(--color-ink-primary)]">Total</span>
                       <MoneyAmount amount={detailPayment.totalAmount} currency="EGP" />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                      <span className="text-[var(--color-ink-muted)]">Date &amp; Time</span>
+                      <span className="text-[var(--color-ink-muted)]">Date</span>
                       <span className="text-[var(--color-ink-primary)]">
                         {formatDateTime(detailPayment.createdAt)}
                       </span>
                     </div>
-                    {detailPayment.message && (
-                      <div className="px-4 py-3 space-y-1 text-xs">
-                        <span className="text-[var(--color-ink-muted)]">Status Note</span>
-                        <p className="text-[var(--color-ink-secondary)] leading-relaxed">
-                          {detailPayment.message}
-                        </p>
-                      </div>
-                    )}
                   </div>
 
                   {!isTerminalPaymentStatus(detailPayment.status) && (
@@ -492,7 +463,7 @@ export function PaymentsHistoryPage() {
                       loading={detailQuery.isFetching}
                       leftIcon={<RefreshCw className="h-4 w-4" />}
                     >
-                      Refresh Live Status
+                      Refresh Status
                     </Button>
                   )}
                 </>
@@ -500,11 +471,7 @@ export function PaymentsHistoryPage() {
             </div>
 
             <div className="border-t border-[var(--color-border-hairline)] p-4 bg-[var(--color-bg-canvas)]">
-              <Button
-                variant="outline"
-                fullWidth
-                onClick={() => setSelectedRef(null)}
-              >
+              <Button variant="outline" fullWidth onClick={() => setSelectedRef(null)}>
                 Close
               </Button>
             </div>

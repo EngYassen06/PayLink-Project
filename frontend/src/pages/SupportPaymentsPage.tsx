@@ -247,7 +247,7 @@ export function SupportPaymentsPage() {
             <CardHeader className="border-b border-[var(--color-border-hairline)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>Transaction Summary</CardTitle>
-                <StatusBadge status={lookupData.payment.status} />
+                <StatusBadge status={lookupData.payment.status} detailed />
               </div>
               <CardDescription>
                 Recorded on {formatDateTime(lookupData.payment.createdAt)}
@@ -377,14 +377,14 @@ export function SupportPaymentsPage() {
                             <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--color-ink-primary)]">
                               <span className="text-[var(--color-ink-muted)]">
                                 {item.fromStatus
-                                  ? getPaymentStatusLabel(item.fromStatus)
+                                  ? getPaymentStatusLabel(item.fromStatus, true)
                                   : 'Created'}
                               </span>
                               <ArrowRight
                                 className="h-3.5 w-3.5 text-[var(--color-ink-muted)] shrink-0"
                                 aria-hidden="true"
                               />
-                              <StatusBadge status={item.toStatus} />
+                              <StatusBadge status={item.toStatus} detailed />
                             </div>
 
                             <span className="inline-flex items-center rounded-md border border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-secondary)]">

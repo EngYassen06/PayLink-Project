@@ -73,7 +73,27 @@ export function getLedgerEntryLabel(type: LedgerEntryType): string {
   }
 }
 
-export function getPaymentStatusLabel(status: PaymentStatus): string {
+export function getPaymentStatusLabel(
+  status: PaymentStatus,
+  detailed = false,
+): string {
+  if (!detailed) {
+    switch (status) {
+      case 'Completed':
+        return 'Paid';
+      case 'SentToBiller':
+      case 'FundsHeld':
+      case 'Initiated':
+      case 'Unknown':
+        return 'Processing';
+      case 'Refunded':
+        return 'Refunded';
+      case 'Failed':
+      case 'Rejected':
+        return 'Failed';
+    }
+  }
+
   switch (status) {
     case 'Completed':
       return 'Completed';

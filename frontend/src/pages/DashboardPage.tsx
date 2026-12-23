@@ -1,36 +1,42 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CreditCard, Info, Plus, RefreshCw, Wallet, X } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { LedgerEntryResponse, LedgerEntryType } from '@/types/api';
 import {
   Button,
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
   ErrorBanner,
   Input,
   MoneyAmount,
-  StatusBadge,
 } from '@/components/ui';
+import { useAuth } from '@/context/AuthContext';
 import { ApiError, QUERY_KEYS, walletApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatMoneyNumber, getLedgerEntryLabel } from '@/lib/format';
 
 const TOPUP_PRESETS = [100, 250, 500, 1000] as const;
 
-const LEDGER_FILTERS: Array<{ value: 'ALL' | LedgerEntryType; label: string }> = [
-  { value: 'ALL', label: 'All Activity' },
-  { value: 'TOPUP', label: 'Wallet Top-Up' },
-  { value: 'HOLD', label: 'Funds Hold' },
-  { value: 'HOLD_RELEASE', label: 'Hold Released' },
-  { value: 'CHARGE', label: 'Bill Payment' },
-  { value: 'FEE_INCOME', label: 'Service Fee' },
-  { value: 'COMMISSION', label: 'Agent Commission' },
-];
+type ActivityFilter = 'ALL' | 'TOPUPS' | 'PAYMENTS' | 'PENDING' | 'COMMISSIONS';
+
+function matchesFilter(entry: LedgerEntryResponse, filter: ActivityFilter): boolean {
+  switch (filter) {
+    case 'ALL':
+      return true;
+    case 'TOPUPS':
+      return entry.entryType === 'TOPUP';
+    case 'PAYMENTS':
+      return entry.entryType === 'CHARGE' || entry.entryType === 'FEE_INCOME';
+    case 'PENDING':
+      return entry.entryType === 'HOLD' || entry.entryType === 'HOLD_RELEASE';
+    case 'COMMISSIONS':
+      return entry.entryType === 'COMMISSION';
+  }
+}
 
 function getLedgerBadgeClass(type: LedgerEntryType): string {
   switch (type) {
@@ -42,16 +48,37 @@ function getLedgerBadgeClass(type: LedgerEntryType): string {
     case 'HOLD_RELEASE':
       return 'bg-[var(--color-status-refunded-bg)] text-[var(--color-status-refunded-fg)] border-[var(--color-status-refunded-bdr)]';
     case 'CHARGE':
-      return 'bg-[var(--color-bg-subtle)] text-[var(--color-ink-primary)] border-[var(--color-border-hairline)]';
     case 'FEE_INCOME':
-      return 'bg-[var(--color-bg-subtle)] text-[var(--color-ink-secondary)] border-[var(--color-border-hairline)]';
+      return 'bg-[var(--color-bg-subtle)] text-[var(--color-ink-primary)] border-[var(--color-border-hairline)]';
   }
 }
 
-function formatLedgerReference(entry: LedgerEntryResponse): string {
-  if (entry.paymentId !== null) return `Payment #${entry.paymentId}`;
-  if (entry.topUpId !== null) return `Top-Up #${entry.topUpId}`;
-  return '—';
+function getPrimaryAmountDisplay(entry: LedgerEntryResponse): {
+  amount: number;
+  tone: 'credit' | 'held' | 'default' | 'muted';
+  signed: boolean;
+} {
+  if (entry.entryType === 'TOPUP' || entry.entryType === 'COMMISSION') {
+    return {
+      amount: entry.availableDelta,
+      tone: entry.availableDelta > 0 ? 'credit' : 'default',
+      signed: entry.availableDelta !== 0,
+    };
+  }
+  if (entry.entryType === 'HOLD') {
+    const val = entry.availableDelta !== 0 ? entry.availableDelta : -Math.abs(entry.heldDelta);
+    return { amount: val, tone: 'held', signed: true };
+  }
+  if (entry.entryType === 'HOLD_RELEASE') {
+    const val = entry.availableDelta !== 0 ? entry.availableDelta : Math.abs(entry.heldDelta);
+    return { amount: val, tone: 'default', signed: true };
+  }
+  const val = entry.availableDelta !== 0 ? entry.availableDelta : entry.heldDelta;
+  return {
+    amount: val,
+    tone: val === 0 ? 'muted' : 'default',
+    signed: val !== 0,
+  };
 }
 
 interface TopUpFormProps {
@@ -97,12 +124,12 @@ function TopUpForm({ currency, onSuccess, compact = false }: TopUpFormProps) {
 
     const trimmed = amountInput.trim();
     if (!trimmed) {
-      setFieldError('Please enter an amount to add.');
+      setFieldError('Please enter an amount.');
       return;
     }
     const value = Number(trimmed);
     if (!Number.isFinite(value) || value < 1) {
-      setFieldError('Minimum top-up amount is EGP 1.00.');
+      setFieldError('Minimum amount is EGP 1.00.');
       return;
     }
     const rounded = Math.round(value * 100) / 100;
@@ -140,7 +167,7 @@ function TopUpForm({ currency, onSuccess, compact = false }: TopUpFormProps) {
       </div>
 
       <Input
-        label={compact ? undefined : 'Top-up amount'}
+        label={compact ? undefined : 'Amount'}
         aria-label="Top-up amount"
         currencyPrefix={currency}
         type="number"
@@ -154,7 +181,6 @@ function TopUpForm({ currency, onSuccess, compact = false }: TopUpFormProps) {
           if (fieldError) setFieldError('');
         }}
         error={fieldError}
-        helperText={compact ? undefined : 'Minimum deposit EGP 1.00 via simulated card.'}
       />
 
       <Button
@@ -166,15 +192,16 @@ function TopUpForm({ currency, onSuccess, compact = false }: TopUpFormProps) {
       >
         {Number.isFinite(parsedAmount) && parsedAmount >= 1
           ? `Add ${currency} ${formatMoneyNumber(parsedAmount)}`
-          : 'Top Up Wallet'}
+          : 'Add Funds'}
       </Button>
     </form>
   );
 }
 
 export function DashboardPage() {
+  const { user } = useAuth();
   const navigate = useNavigate();
-  const [selectedFilter, setSelectedFilter] = useState<'ALL' | LedgerEntryType>('ALL');
+  const [selectedFilter, setSelectedFilter] = useState<ActivityFilter>('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const walletQuery = useQuery({
@@ -189,10 +216,22 @@ export function DashboardPage() {
 
   const currency = walletQuery.data?.currency || 'EGP';
 
+  const activityFilters = useMemo(() => {
+    const base: Array<{ value: ActivityFilter; label: string }> = [
+      { value: 'ALL', label: 'All' },
+      { value: 'TOPUPS', label: 'Top-Ups' },
+      { value: 'PAYMENTS', label: 'Payments' },
+      { value: 'PENDING', label: 'Pending' },
+    ];
+    if (user?.role === 'AGENT') {
+      base.push({ value: 'COMMISSIONS', label: 'Commissions' });
+    }
+    return base;
+  }, [user?.role]);
+
   const filteredEntries = useMemo(() => {
     const list = ledgerQuery.data ?? [];
-    if (selectedFilter === 'ALL') return list;
-    return list.filter((entry) => entry.entryType === selectedFilter);
+    return list.filter((entry) => matchesFilter(entry, selectedFilter));
   }, [ledgerQuery.data, selectedFilter]);
 
   const handleRefreshAll = () => {
@@ -202,16 +241,11 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1 min-w-0">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink-primary)]">
-            Wallet &amp; Ledger
-          </h1>
-          <p className="text-sm text-[var(--color-ink-secondary)]">
-            Manage your spendable balance, monitor held in-flight funds, and inspect every ledger movement.
-          </p>
-        </div>
+      {/* Clean Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink-primary)]">
+          Wallet
+        </h1>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <Button
@@ -226,7 +260,7 @@ export function DashboardPage() {
             onClick={() => setIsModalOpen(true)}
             leftIcon={<Plus className="h-4 w-4" />}
           >
-            Top Up Wallet
+            Add Funds
           </Button>
         </div>
       </div>
@@ -241,35 +275,27 @@ export function DashboardPage() {
             onClick={() => void walletQuery.refetch()}
             leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
           >
-            Retry loading wallet
+            Try again
           </Button>
         </div>
       )}
 
-      {/* Top Row: Dual Balance KPI Cards + Inline Quick Top-Up Card */}
+      {/* Top Row: Calm Balance Cards + Quick Add Funds */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Card 1: Available Balance */}
-        <Card className="flex flex-col justify-between p-5 sm:p-6">
+        <Card className="flex flex-col justify-between p-6">
           {walletQuery.isLoading ? (
-            <div className="space-y-4 animate-pulse">
-              <div className="h-4 w-32 rounded bg-[var(--color-bg-subtle)]" />
-              <div className="h-9 w-48 rounded bg-[var(--color-bg-subtle)]" />
-              <div className="h-8 w-full rounded bg-[var(--color-bg-subtle)]" />
+            <div className="space-y-3 animate-pulse">
+              <div className="h-4 w-28 rounded bg-[var(--color-bg-subtle)]" />
+              <div className="h-9 w-44 rounded bg-[var(--color-bg-subtle)]" />
             </div>
           ) : (
             <>
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-secondary)]">
-                    Available Balance
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border-hairline)] bg-[var(--color-bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-secondary)]">
-                    <Wallet className="h-3 w-3 text-[var(--color-brand-accent)]" aria-hidden="true" />
-                    Spendable
-                  </span>
-                </div>
-
-                <div className="pt-1 overflow-x-auto">
+              <div className="space-y-2.5">
+                <span className="text-xs font-medium text-[var(--color-ink-secondary)]">
+                  Available Balance
+                </span>
+                <div className="overflow-x-auto">
                   <MoneyAmount
                     amount={walletQuery.data?.availableBalance ?? 0}
                     currency={currency}
@@ -277,39 +303,27 @@ export function DashboardPage() {
                   />
                 </div>
               </div>
-
-              <p className="mt-5 text-xs leading-relaxed text-[var(--color-ink-secondary)]">
-                Ready for immediate bill inquiries, utility settlements, and mobile recharges.
+              <p className="mt-4 text-xs text-[var(--color-ink-muted)]">
+                Ready to spend on bills and recharges.
               </p>
             </>
           )}
         </Card>
 
-        {/* Card 2: Held Balance (In-Flight) */}
-        <Card className="flex flex-col justify-between p-5 sm:p-6">
+        {/* Card 2: Pending Balance */}
+        <Card className="flex flex-col justify-between p-6">
           {walletQuery.isLoading ? (
-            <div className="space-y-4 animate-pulse">
-              <div className="h-4 w-36 rounded bg-[var(--color-bg-subtle)]" />
+            <div className="space-y-3 animate-pulse">
+              <div className="h-4 w-24 rounded bg-[var(--color-bg-subtle)]" />
               <div className="h-9 w-36 rounded bg-[var(--color-bg-subtle)]" />
-              <div className="h-8 w-full rounded bg-[var(--color-bg-subtle)]" />
             </div>
           ) : (
             <>
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-secondary)]">
-                    Held Balance (In-Flight)
-                  </span>
-                  {(walletQuery.data?.heldBalance ?? 0) > 0 ? (
-                    <StatusBadge status="FundsHeld" />
-                  ) : (
-                    <span className="inline-flex items-center rounded-full border border-[var(--color-border-hairline)] bg-[var(--color-bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-muted)]">
-                      No active holds
-                    </span>
-                  )}
-                </div>
-
-                <div className="pt-1 overflow-x-auto">
+              <div className="space-y-2.5">
+                <span className="text-xs font-medium text-[var(--color-ink-secondary)]">
+                  Pending
+                </span>
+                <div className="overflow-x-auto">
                   <MoneyAmount
                     amount={walletQuery.data?.heldBalance ?? 0}
                     currency={currency}
@@ -318,48 +332,32 @@ export function DashboardPage() {
                   />
                 </div>
               </div>
-
-              <div className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-[var(--color-ink-secondary)]">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" aria-hidden="true" />
-                <p>
-                  Temporarily reserved while asynchronous billers confirm your payment. Automatically settled or released back if a biller declines.
-                </p>
-              </div>
+              <p className="mt-4 text-xs text-[var(--color-ink-muted)]">
+                Reserved for payments in progress.
+              </p>
             </>
           )}
         </Card>
 
-        {/* Card 3: Quick Top-Up Card */}
-        <Card className="p-5 sm:p-6 border-[var(--color-brand-accent-border)]">
+        {/* Card 3: Quick Add Funds */}
+        <Card className="p-6">
           <div className="space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-[var(--color-ink-primary)]">
-                Quick Top-Up
-              </h2>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--color-brand-accent-border)] bg-[var(--color-brand-accent-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-brand-accent)]">
-                <CreditCard className="h-3 w-3" aria-hidden="true" />
-                Simulated Card
-              </span>
-            </div>
-
+            <h2 className="text-sm font-semibold text-[var(--color-ink-primary)]">
+              Quick Top-Up
+            </h2>
             <TopUpForm currency={currency} compact />
           </div>
         </Card>
       </div>
 
-      {/* Double-Entry Wallet Ledger */}
+      {/* Recent Activity */}
       <Card>
         <CardHeader className="border-b border-[var(--color-border-hairline)] pb-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-1">
-              <CardTitle>Wallet Activity Ledger</CardTitle>
-              <CardDescription>
-                Every credit, temporary hold, release, and bill payment recorded with exact balance changes.
-              </CardDescription>
-            </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <CardTitle>Recent Activity</CardTitle>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
-              {LEDGER_FILTERS.map((filter) => {
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+              {activityFilters.map((filter) => {
                 const isActive = selectedFilter === filter.value;
                 return (
                   <button
@@ -396,188 +394,59 @@ export function DashboardPage() {
               onClick={handleRefreshAll}
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
             >
-              Retry loading ledger
+              Try again
             </Button>
           </div>
         ) : filteredEntries.length === 0 ? (
-          <div className="px-6 py-12 text-center space-y-2">
+          <div className="px-6 py-12 text-center space-y-1.5">
             <p className="text-sm font-medium text-[var(--color-ink-primary)]">
-              {selectedFilter === 'ALL'
-                ? 'No ledger entries yet'
-                : `No "${getLedgerEntryLabel(selectedFilter)}" entries found`}
+              No activity yet
             </p>
-            <p className="text-xs text-[var(--color-ink-secondary)] max-w-md mx-auto">
+            <p className="text-xs text-[var(--color-ink-muted)]">
               {selectedFilter === 'ALL'
-                ? 'Top up your wallet above to record your first balance movement.'
-                : 'Try selecting a different activity filter to view other wallet movements.'}
+                ? 'Add funds to your wallet or pay a bill to see activity here.'
+                : 'Try selecting another filter.'}
             </p>
           </div>
         ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)]">
-                    <th className="py-2.5 pl-6 pr-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Entry
-                    </th>
-                    <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Type
-                    </th>
-                    <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Linked Activity
-                    </th>
-                    <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Date &amp; Time
-                    </th>
-                    <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Available Change
-                    </th>
-                    <th className="py-2.5 pl-3 pr-6 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-ink-muted)]">
-                      Held Change
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--color-border-hairline)]">
-                  {filteredEntries.map((entry) => {
-                    const availTone =
-                      entry.availableDelta > 0
-                        ? entry.entryType === 'TOPUP' || entry.entryType === 'COMMISSION'
-                          ? 'credit'
-                          : 'default'
-                        : entry.availableDelta === 0
-                          ? 'muted'
-                          : 'default';
-
-                    const heldTone =
-                      entry.heldDelta > 0
-                        ? 'held'
-                        : entry.heldDelta === 0
-                          ? 'muted'
-                          : 'default';
-
-                    return (
-                      <tr
-                        key={entry.entryId}
-                        className="hover:bg-[var(--color-bg-canvas)]/60 transition-colors"
-                      >
-                        <td className="py-3.5 pl-6 pr-3 text-xs font-money text-[var(--color-ink-secondary)]">
-                          #{entry.entryId}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium',
-                              getLedgerBadgeClass(entry.entryType),
-                            )}
-                          >
-                            {getLedgerEntryLabel(entry.entryType)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-3 text-xs font-money text-[var(--color-ink-secondary)]">
-                          {formatLedgerReference(entry)}
-                        </td>
-                        <td className="py-3.5 px-3 text-xs text-[var(--color-ink-muted)]">
-                          {formatDateTime(entry.createdAt)}
-                        </td>
-                        <td className="py-3.5 px-3 text-right">
-                          <MoneyAmount
-                            amount={entry.availableDelta}
-                            currency={currency}
-                            signed={entry.availableDelta !== 0}
-                            tone={availTone}
-                          />
-                        </td>
-                        <td className="py-3.5 pl-3 pr-6 text-right">
-                          <MoneyAmount
-                            amount={entry.heldDelta}
-                            currency={currency}
-                            signed={entry.heldDelta !== 0}
-                            tone={heldTone}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Stacked Cards (Zero clipping at 390px) */}
-            <div className="md:hidden divide-y divide-[var(--color-border-hairline)]">
-              {filteredEntries.map((entry) => {
-                const availTone =
-                  entry.availableDelta > 0
-                    ? entry.entryType === 'TOPUP' || entry.entryType === 'COMMISSION'
-                      ? 'credit'
-                      : 'default'
-                    : entry.availableDelta === 0
-                      ? 'muted'
-                      : 'default';
-
-                const heldTone =
-                  entry.heldDelta > 0
-                    ? 'held'
-                    : entry.heldDelta === 0
-                      ? 'muted'
-                      : 'default';
-
-                return (
-                  <div key={entry.entryId} className="p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium',
-                          getLedgerBadgeClass(entry.entryType),
-                        )}
-                      >
-                        {getLedgerEntryLabel(entry.entryType)}
-                      </span>
-                      <span className="text-xs font-money text-[var(--color-ink-muted)]">
-                        #{entry.entryId} • {formatLedgerReference(entry)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-bg-canvas)] p-2.5">
-                      <div className="space-y-0.5 min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--color-ink-muted)]">
-                          Available
-                        </p>
-                        <MoneyAmount
-                          amount={entry.availableDelta}
-                          currency={currency}
-                          size="sm"
-                          signed={entry.availableDelta !== 0}
-                          tone={availTone}
-                        />
-                      </div>
-                      <div className="space-y-0.5 min-w-0 text-right">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--color-ink-muted)]">
-                          Held
-                        </p>
-                        <MoneyAmount
-                          amount={entry.heldDelta}
-                          currency={currency}
-                          size="sm"
-                          signed={entry.heldDelta !== 0}
-                          tone={heldTone}
-                        />
-                      </div>
-                    </div>
-
-                    <p className="text-[11px] text-[var(--color-ink-muted)]">
+          <div className="divide-y divide-[var(--color-border-hairline)]">
+            {filteredEntries.map((entry) => {
+              const display = getPrimaryAmountDisplay(entry);
+              return (
+                <div
+                  key={entry.entryId}
+                  className="flex items-center justify-between gap-4 px-5 py-3.5 sm:px-6 hover:bg-[var(--color-bg-canvas)]/60 transition-colors"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 min-w-0">
+                    <span
+                      className={cn(
+                        'inline-flex w-fit items-center rounded-md border px-2 py-0.5 text-xs font-medium',
+                        getLedgerBadgeClass(entry.entryType),
+                      )}
+                    >
+                      {getLedgerEntryLabel(entry.entryType)}
+                    </span>
+                    <span className="text-xs text-[var(--color-ink-muted)]">
                       {formatDateTime(entry.createdAt)}
-                    </p>
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          </>
+
+                  <div className="text-right shrink-0">
+                    <MoneyAmount
+                      amount={display.amount}
+                      currency={currency}
+                      signed={display.signed}
+                      tone={display.tone}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </Card>
 
-      {/* Top Up Wallet Modal Dialog */}
+      {/* Add Funds Modal Dialog */}
       {isModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -590,15 +459,10 @@ export function DashboardPage() {
             onClick={() => setIsModalOpen(false)}
           />
           <Card elevated className="relative z-10 w-full max-w-md">
-            <CardHeader className="flex flex-row items-start justify-between border-b border-[var(--color-border-hairline)] pb-4">
-              <div className="space-y-1 pr-4">
-                <CardTitle id="topup-modal-title" className="text-base">
-                  Top Up Your Wallet
-                </CardTitle>
-                <CardDescription>
-                  Funds are credited immediately to your spendable {currency} balance.
-                </CardDescription>
-              </div>
+            <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--color-border-hairline)] pb-4">
+              <CardTitle id="topup-modal-title" className="text-base">
+                Add Funds
+              </CardTitle>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}

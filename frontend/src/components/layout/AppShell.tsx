@@ -31,15 +31,15 @@ interface NavItem {
 
 const ROLE_NAV_ITEMS: Record<UserRole, NavItem[]> = {
   CUSTOMER: [
-    { to: '/dashboard', label: 'Wallet & Ledger', mobileLabel: 'Wallet', icon: Wallet },
+    { to: '/dashboard', label: 'Wallet', mobileLabel: 'Wallet', icon: Wallet },
     { to: '/pay', label: 'Pay Bills', mobileLabel: 'Pay Bills', icon: Receipt },
     { to: '/payments', label: 'Payments', mobileLabel: 'Payments', icon: Clock },
   ],
   AGENT: [
-    { to: '/dashboard', label: 'Wallet & Ledger', mobileLabel: 'Wallet', icon: Wallet },
+    { to: '/dashboard', label: 'Wallet', mobileLabel: 'Wallet', icon: Wallet },
     { to: '/pay', label: 'Pay Bills', mobileLabel: 'Pay Bills', icon: Receipt },
     { to: '/payments', label: 'Payments', mobileLabel: 'Payments', icon: Clock },
-    { to: '/agent/top-up', label: 'Agent Cash Top-Up', mobileLabel: 'Cash Desk', icon: Banknote },
+    { to: '/agent/top-up', label: 'Cash Top-Up', mobileLabel: 'Cash Desk', icon: Banknote },
   ],
   SUPPORT: [
     { to: '/support/payments', label: 'Payment Lookup', mobileLabel: 'Lookup', icon: Search },
@@ -101,11 +101,15 @@ export function AppShell() {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const isOpsStaff = user?.role === 'ADMIN' || user?.role === 'SUPPORT';
+  const showRoleBadge = user?.role !== 'CUSTOMER';
+
   const { isSuccess: isHealthy, isLoading: isHealthLoading } = useQuery({
     queryKey: ['system-health'],
     queryFn: ({ signal }) => healthApi.check(signal),
     retry: 1,
     refetchInterval: 30_000,
+    enabled: isOpsStaff,
   });
 
   if (!user) return null;
@@ -180,23 +184,24 @@ export function AppShell() {
                 PayLink
               </span>
             </div>
-            <span className="rounded-lg border border-white/15 bg-white/[0.07] px-2 py-0.5 text-[11px] font-medium text-blue-100 shrink-0">
-              {roleLabel}
-            </span>
+            {showRoleBadge && (
+              <span className="rounded-lg border border-white/15 bg-white/[0.07] px-2 py-0.5 text-[11px] font-medium text-blue-100 shrink-0">
+                {roleLabel}
+              </span>
+            )}
           </div>
 
           {/* Authorized Role Navigation */}
           <div className="space-y-2">
-            <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
-              Workspace
-            </p>
             {renderNavLinks()}
           </div>
         </div>
 
-        {/* Footer: Health Indicator + Signed-in Profile & Sign Out */}
+        {/* Footer: Staff Health Indicator + Signed-in Profile & Sign Out */}
         <div className="space-y-3 pt-4 border-t border-white/10">
-          <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
+          {isOpsStaff && (
+            <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
+          )}
 
           <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-3 space-y-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -244,19 +249,25 @@ export function AppShell() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            title={isHealthy ? 'System Operational' : 'Service Unavailable'}
-            className={cn(
-              'h-2 w-2 rounded-full',
-              isHealthy ? 'bg-emerald-400' : 'bg-slate-400',
+        {(isOpsStaff || showRoleBadge) && (
+          <div className="flex items-center gap-2 shrink-0">
+            {isOpsStaff && (
+              <span
+                title={isHealthy ? 'System Operational' : 'Service Unavailable'}
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  isHealthy ? 'bg-emerald-400' : 'bg-slate-400',
+                )}
+                aria-hidden="true"
+              />
             )}
-            aria-hidden="true"
-          />
-          <span className="rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-blue-100">
-            {roleLabel}
-          </span>
-        </div>
+            {showRoleBadge && (
+              <span className="rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-blue-100">
+                {roleLabel}
+              </span>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Mobile Slide-Out Navigation Drawer */}
@@ -288,15 +299,14 @@ export function AppShell() {
               </div>
 
               <div className="space-y-2">
-                <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
-                  {roleLabel} Workspace
-                </p>
                 {renderNavLinks(() => setMobileMenuOpen(false))}
               </div>
             </div>
 
             <div className="space-y-3 pt-4 border-t border-white/10">
-              <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
+              {isOpsStaff && (
+                <ServiceHealthPill isHealthy={isHealthy} isLoading={isHealthLoading} />
+              )}
               <div className="rounded-2xl border border-white/10 bg-white/[0.055] p-3 space-y-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand-accent)] text-xs font-semibold text-white">
