@@ -94,6 +94,20 @@ services:
     networks:
       - paylink-net
 
+  frontend:
+      build:
+        context: ./frontend
+        dockerfile: DockerFile
+      container_name: paylink-frontend
+      restart: unless-stopped
+      ports:
+        - "3000:80"
+      depends_on:
+        app:
+          condition: service_healthy
+      networks:
+        - paylink-net
+
 volumes:
   mysql_data:
 
